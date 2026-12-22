@@ -123,6 +123,19 @@ pub fn detect_steamcmd_path(explicit: Option<&Path>) -> Option<PathBuf> {
         }
     }
 
+    if let Some(profile) = std::env::var_os("USERPROFILE") {
+        let profile_dir = PathBuf::from(profile);
+        for rel in [
+            Path::new("Documents").join("SteamCMD").join("steamcmd.exe"),
+            Path::new("steamcmd").join("steamcmd.exe"),
+        ] {
+            let candidate = profile_dir.join(rel);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+
     for raw in COMMON_STEAMCMD_PATHS {
         let candidate = PathBuf::from(raw);
         if candidate.is_file() {
@@ -135,19 +148,40 @@ pub fn detect_steamcmd_path(explicit: Option<&Path>) -> Option<PathBuf> {
 
 /// Updates `- Compatible with ETS2 <old>` -> `- Compatible with ETS2 <target_version>`
 /// in a live Steam Workshop description while preserving all extra intro paragraphs, links, and line endings.
+/// Also repairs descriptions that accidentally contain literal `\n` sequences with zero real newlines.
 pub fn rebase_steam_description(live_description: &str, target_version: &str) -> String {
-    update_description_text(live_description, target_version).0
+    let repaired;
+    let source = if !live_description.contains('\n') && live_description.contains(r"\n") {
+        repaired = live_description.replace(r"\n", "\n").replace(r"\t", "\t");
+        repaired.as_str()
+    } else {
+        live_description
+    };
+    update_description_text(source, target_version).0
 }
 
-fn escape_vdf_value(raw: &str) -> String {
+fn escape_vdf_single_line(raw: &str) -> String {
+    let normalized = raw.replace("\r\n", " ").replace(['\r', '\n'], " ");
+    let mut out = String::with_capacity(normalized.len() + 16);
+    for ch in normalized.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Escapes a multiline VDF value (`description`): escapes `\` and `"`, normalizes CRLF -> LF,
+/// and preserves real literal newlines (`\n`) because SteamCMD does NOT unescape `\\n`.
+fn escape_vdf_multiline(raw: &str) -> String {
     let normalized = raw.replace("\r\n", "\n").replace('\r', "\n");
     let mut out = String::with_capacity(normalized.len() + 16);
     for ch in normalized.chars() {
         match ch {
             '\\' => out.push_str("\\\\"),
             '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\t' => out.push_str("\\t"),
             c => out.push(c),
         }
     }
@@ -165,10 +199,10 @@ pub fn generate_workshop_vdf(
     format!(
         "\"workshopitem\"\n{{\n    \"appid\"           \"{app_id}\"\n    \"publishedfileid\" \"{id}\"\n    \"contentfolder\"   \"{folder}\"\n    \"description\"     \"{desc}\"\n    \"changenote\"      \"{note}\"\n}}\n",
         app_id = ETS2_APP_ID,
-        id = escape_vdf_value(published_file_id),
-        folder = escape_vdf_value(content_folder),
-        desc = escape_vdf_value(description),
-        note = escape_vdf_value(changenote),
+        id = escape_vdf_single_line(published_file_id),
+        folder = escape_vdf_single_line(content_folder),
+        desc = escape_vdf_multiline(description),
+        note = escape_vdf_single_line(changenote),
     )
 }
 
@@ -516,7 +550,7 @@ mod tests {
     fn generates_valid_escaped_vdf_without_title_preview_or_visibility() {
         let vdf = generate_workshop_vdf(
             "2933707467",
-            r"C:\Users\penu\Documents\GitHub\ETS2-ATS-XP-Mods\ETS2\ETS2-2X-MOD",
+            r"C:\path\to\ETS2-ATS-XP-Mods\ETS2\ETS2-2X-MOD",
             "Intro line with \"quotes\"\r\n- Compatible with ETS2 1.62.4.2s",
             "Updated for ETS2 1.62.4.2s",
         );
@@ -524,15 +558,27 @@ mod tests {
         assert!(vdf.contains("\"appid\"           \"227300\""));
         assert!(vdf.contains("\"publishedfileid\" \"2933707467\""));
         assert!(vdf.contains(
-            r#""contentfolder"   "C:\\Users\\penu\\Documents\\GitHub\\ETS2-ATS-XP-Mods\\ETS2\\ETS2-2X-MOD""#
+            r#""contentfolder"   "C:\\path\\to\\ETS2-ATS-XP-Mods\\ETS2\\ETS2-2X-MOD""#
         ));
         assert!(vdf.contains(
-            r#""description"     "Intro line with \"quotes\"\n- Compatible with ETS2 1.62.4.2s""#
+            "\"description\"     \"Intro line with \\\"quotes\\\"\n- Compatible with ETS2 1.62.4.2s\""
         ));
+        assert!(!vdf.contains(r"\n"));
         assert!(vdf.contains("\"changenote\"      \"Updated for ETS2 1.62.4.2s\""));
         assert!(!vdf.contains("\"title\""));
         assert!(!vdf.contains("\"previewfile\""));
         assert!(!vdf.contains("\"visibility\""));
+    }
+
+    #[test]
+    fn repairs_literal_backslash_n_in_live_steam_description() {
+        let broken = r"Author: penu\n\nThis mod doubles XP.\n- Compatible with ETS2 1.61.1.0s";
+        let fixed = rebase_steam_description(broken, "1.62.4.2s");
+        assert!(!fixed.contains(r"\n"));
+        assert_eq!(
+            fixed,
+            "Author: penu\n\nThis mod doubles XP.\n- Compatible with ETS2 1.62.4.2s"
+        );
     }
 
     #[test]

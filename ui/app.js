@@ -2,6 +2,8 @@
   "use strict";
 
   const VIEW_STORAGE_KEY = "ets2_mod_updater_view_mode";
+  const STEAMCMD_PATH_STORAGE_KEY = "modUpdater.steamcmdPath";
+  const STEAM_LOGIN_STORAGE_KEY = "modUpdater.steamLogin";
 
   const STATUS_META = {
     up_to_date: {
@@ -179,6 +181,28 @@
     await fetchReport();
   }
 
+  function loadStorageValue(key) {
+    try {
+      const value = window.localStorage.getItem(key);
+      return typeof value === "string" ? value.trim() : "";
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function saveStorageValue(key, value) {
+    try {
+      const trimmed = String(value || "").trim();
+      if (trimmed) {
+        window.localStorage.setItem(key, trimmed);
+      } else {
+        window.localStorage.removeItem(key);
+      }
+    } catch (_) {
+      // Ignore storage errors
+    }
+  }
+
   function loadSavedViewMode() {
     try {
       const saved = window.localStorage.getItem(VIEW_STORAGE_KEY);
@@ -333,7 +357,13 @@
     el.uploadSteamcmdBtn.addEventListener("click", showUploadConfirmation);
     el.cancelUploadBtn.addEventListener("click", hideUploadConfirmation);
     el.confirmUploadBtn.addEventListener("click", runSteamcmdUpload);
-    el.steamcmdPathInput.addEventListener("input", updateUploadToolStatusUI);
+    el.steamcmdPathInput.addEventListener("input", () => {
+      saveStorageValue(STEAMCMD_PATH_STORAGE_KEY, el.steamcmdPathInput.value);
+      updateUploadToolStatusUI();
+    });
+    el.steamLoginInput.addEventListener("input", () => {
+      saveStorageValue(STEAM_LOGIN_STORAGE_KEY, el.steamLoginInput.value);
+    });
     el.copyChangenoteBtn.addEventListener("click", () => {
       const note = el.changenoteInput.value.trim();
       if (note) copyText(note, "Copied changenote.");
@@ -539,11 +569,15 @@
         typeof config.scs_uploader_path === "string"
           ? config.scs_uploader_path.trim()
           : "";
-      state.steamcmdPath =
+      const configSteamcmdPath =
         typeof config.steamcmd_path === "string"
           ? config.steamcmd_path.trim()
           : "";
-      el.steamLoginInput.value = steamUser;
+      const savedSteamcmdPath = loadStorageValue(STEAMCMD_PATH_STORAGE_KEY);
+      const savedSteamLogin = loadStorageValue(STEAM_LOGIN_STORAGE_KEY);
+
+      state.steamcmdPath = savedSteamcmdPath || configSteamcmdPath;
+      el.steamLoginInput.value = savedSteamLogin || steamUser;
       el.steamcmdPathInput.value = state.steamcmdPath;
       updateUploadToolStatusUI();
 
@@ -1852,7 +1886,8 @@
       }
     }
     if (!el.steamLoginInput.value.trim()) {
-      el.steamLoginInput.value = el.steamUserInput.value.trim() || "penu01";
+      el.steamLoginInput.value =
+        loadStorageValue(STEAM_LOGIN_STORAGE_KEY) || el.steamUserInput.value.trim();
     }
     updateUploadToolStatusUI();
 
@@ -1942,9 +1977,12 @@
 
     const payload = {};
     const steamUser = el.steamUserInput.value.trim();
+    const steamLogin = el.steamLoginInput.value.trim();
     const localRepo = el.localRepoInput.value.trim();
     const changenote = el.changenoteInput.value.trim();
     const steamcmdPath = el.steamcmdPathInput.value.trim();
+    if (steamcmdPath) saveStorageValue(STEAMCMD_PATH_STORAGE_KEY, steamcmdPath);
+    if (steamLogin) saveStorageValue(STEAM_LOGIN_STORAGE_KEY, steamLogin);
     if (steamUser) payload.steam_user = steamUser;
     if (localRepo) payload.local_repo = localRepo;
     if (state.configIds.length > 0) payload.ids = state.configIds;
@@ -2137,6 +2175,8 @@
     const localRepo = el.localRepoInput.value.trim();
     const changenote = el.changenoteInput.value.trim();
     const steamcmdPath = el.steamcmdPathInput.value.trim();
+    if (steamcmdPath) saveStorageValue(STEAMCMD_PATH_STORAGE_KEY, steamcmdPath);
+    if (steamLogin) saveStorageValue(STEAM_LOGIN_STORAGE_KEY, steamLogin);
 
     if (steamUser) payload.steam_user = steamUser;
     if (steamLogin) payload.steam_login = steamLogin;

@@ -27,7 +27,18 @@ const INDEX_HTML: &str = include_str!("../ui/index.html");
 const STYLES_CSS: &str = include_str!("../ui/styles.css");
 const APP_JS: &str = include_str!("../ui/app.js");
 
-pub const DEFAULT_LOCAL_REPO_PATH: &str = r"C:\Users\penu\Documents\GitHub\ETS2-ATS-XP-Mods";
+pub fn detect_default_local_repo_path() -> Option<PathBuf> {
+    let profile = std::env::var_os("USERPROFILE")?;
+    let candidate = PathBuf::from(profile)
+        .join("Documents")
+        .join("GitHub")
+        .join("ETS2-ATS-XP-Mods");
+    if candidate.exists() {
+        Some(candidate)
+    } else {
+        None
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct AppState {
@@ -129,12 +140,7 @@ pub fn resolve_default_local_repo(explicit: Option<PathBuf>) -> Option<PathBuf> 
     if let Some(path) = explicit {
         return Some(path);
     }
-    let default_path = PathBuf::from(DEFAULT_LOCAL_REPO_PATH);
-    if default_path.exists() {
-        Some(default_path)
-    } else {
-        None
-    }
+    detect_default_local_repo_path()
 }
 
 pub fn build_router(state: Arc<AppState>) -> Router {

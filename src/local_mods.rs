@@ -103,7 +103,7 @@ pub fn validate_local_repo_path(path: &Path) -> Result<()> {
 /// Scans a local ETS2 mod repository and returns parsed metadata for each discovered mod folder.
 ///
 /// Accepts:
-/// - Repo root containing an `ETS2/` directory (e.g. `C:\Users\penu\Documents\GitHub\ETS2-ATS-XP-Mods`)
+/// - Repo root containing an `ETS2/` directory (e.g. `C:\path\to\ETS2-ATS-XP-Mods`)
 /// - The `ETS2/` directory itself containing mod subdirectories
 /// - A single mod directory containing `versions.sii` or `manifest.sii`
 pub fn scan_local_repo(repo_path: &Path) -> Result<Vec<LocalModInfo>> {

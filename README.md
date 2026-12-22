@@ -7,7 +7,7 @@ A Rust CLI tool that checks Euro Truck Simulator 2 (ETS2, AppID `227300`) Steam 
 - **Live ETS2 Game Version Detection**: Fetches the latest ETS2 version from the TruckersMP API (`https://api.truckersmp.com/v2/version`) with an automatic fallback to the official Steam News API (`ISteamNews/GetNewsForApp/v2`).
 - **Steam Workshop Discovery & Metadata**: Discovers a Steam user's published ETS2 Workshop items without requiring a Steam Web API key (default user: `penu01`, with fallback to the 6 known mod IDs) and fetches item details via `ISteamRemoteStorage/GetPublishedFileDetails/v1`.
 - **Version Parsing & Comparison**: Parses single versions (`1.61`, `1.61.*`, `1.61.1.0s`), ranges (`1.50 - 1.53`), and minimum versions (`1.53+`) and compares them against the live ETS2 version.
-- **Optional Local Repository Check**: Scans a local mod repository (e.g., `C:\Users\penu\Documents\GitHub\ETS2-ATS-XP-Mods`), reads `versions.sii`, `manifest.sii`, and `description.txt`, and matches them to Workshop mods.
+- **Optional Local Repository Check**: Scans a local mod repository (e.g., `C:\path\to\ETS2-ATS-XP-Mods`), reads `versions.sii`, `manifest.sii`, and `description.txt`, and matches them to Workshop mods.
 - **Readable Table & JSON Output**: Prints a formatted CLI table with status labels (`UP TO DATE`, `OUTDATED`, `UNKNOWN`) or structured JSON with `--json`.
 
 ## Usage
@@ -20,7 +20,7 @@ cargo run
 cargo run -- --ids 2933707467,2965081731,2965100835,2965104012,2965105819,2974901730
 
 # Include local repository comparison
-cargo run -- --local-repo C:\Users\penu\Documents\GitHub\ETS2-ATS-XP-Mods
+cargo run -- --local-repo C:\path\to\ETS2-ATS-XP-Mods
 
 # Output as JSON
 cargo run -- --json
@@ -32,19 +32,19 @@ cargo run -- --ui
 cargo run -- --ui --port 8080 --open
 
 # Stage 2: Backup def.scs from Steam and extract via scs_extractor.exe
-cargo run -- --extract --local-repo C:\Users\penu\Documents\GitHub\ETS2-ATS-XP-Mods
+cargo run -- --extract --local-repo C:\path\to\ETS2-ATS-XP-Mods
 
 # Stage 2: Preview vanilla vs mod diff (read-only)
-cargo run -- --diff --local-repo C:\Users\penu\Documents\GitHub\ETS2-ATS-XP-Mods
+cargo run -- --diff --local-repo C:\path\to\ETS2-ATS-XP-Mods
 
 # Stage 2: Dry-run local mod rebase & description update
-cargo run -- --update --dry-run --local-repo C:\Users\penu\Documents\GitHub\ETS2-ATS-XP-Mods
+cargo run -- --update --dry-run --local-repo C:\path\to\ETS2-ATS-XP-Mods
 
 # Stage 2: Apply updates to specific mods
-cargo run -- --update --mods ETS2-2X-MOD,ETS2-4X-MOD --local-repo C:\Users\penu\Documents\GitHub\ETS2-ATS-XP-Mods
+cargo run -- --update --mods ETS2-2X-MOD,ETS2-4X-MOD --local-repo C:\path\to\ETS2-ATS-XP-Mods
 
 # Stage 3: Preview Steam Workshop VDFs & rebased descriptions (dry-run)
-cargo run -- --upload --dry-run --local-repo C:\Users\penu\Documents\GitHub\ETS2-ATS-XP-Mods
+cargo run -- --upload --dry-run --local-repo C:\path\to\ETS2-ATS-XP-Mods
 
 # Stage 3: Upload selected mods via SteamCMD (uses cached SteamCMD login)
 cargo run -- --upload --mods ETS2-2X-MOD --changenote "Updated for ETS2 1.62.4.2s" --steamcmd-path C:\steamcmd\steamcmd.exe

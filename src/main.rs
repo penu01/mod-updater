@@ -47,7 +47,7 @@ struct Cli {
     #[arg(long, value_delimiter = ',')]
     ids: Option<Vec<String>>,
 
-    /// Optional path to local ETS2 mod repository (e.g. C:\Users\penu\Documents\GitHub\ETS2-ATS-XP-Mods)
+    /// Optional path to local ETS2 mod repository (e.g. C:\path\to\ETS2-ATS-XP-Mods)
     #[arg(long)]
     local_repo: Option<PathBuf>,
 
