@@ -50,6 +50,8 @@
     defaultLocalRepo: "",
     defaultGameDir: "",
     defaultExtractorDir: "",
+    scsUploaderPath: "",
+    steamcmdPath: "",
     configIds: [],
     initialSteamUser: "penu01",
     activeDrawerModId: null,
@@ -57,6 +59,10 @@
     updatePreview: null,
     selectedModFolders: new Set(),
     updateBusy: false,
+    uploadDrawerOpen: false,
+    uploadPreview: null,
+    selectedUploadFolders: new Set(),
+    uploadBusy: false,
     lastFocusedElement: null,
   };
 
@@ -91,6 +97,7 @@
     resultCounter: document.getElementById("resultCounter"),
     viewButtons: Array.from(document.querySelectorAll(".view-btn")),
     openUpdatePanelBtn: document.getElementById("openUpdatePanelBtn"),
+    openUploadPanelBtn: document.getElementById("openUploadPanelBtn"),
     downloadJsonBtn: document.getElementById("downloadJsonBtn"),
 
     contentArea: document.getElementById("contentArea"),
@@ -128,6 +135,32 @@
     updateConfirmText: document.getElementById("updateConfirmText"),
     cancelApplyBtn: document.getElementById("cancelApplyBtn"),
     confirmApplyBtn: document.getElementById("confirmApplyBtn"),
+
+    uploadDrawerBackdrop: document.getElementById("uploadDrawerBackdrop"),
+    uploadDrawer: document.getElementById("uploadDrawer"),
+    uploadDrawerCloseBtn: document.getElementById("uploadDrawerCloseBtn"),
+    uploadTargetTag: document.getElementById("uploadTargetTag"),
+    uploadErrorBanner: document.getElementById("uploadErrorBanner"),
+    uploadErrorMessage: document.getElementById("uploadErrorMessage"),
+    scsToolStatus: document.getElementById("scsToolStatus"),
+    steamcmdToolStatus: document.getElementById("steamcmdToolStatus"),
+    steamLoginInput: document.getElementById("steamLoginInput"),
+    steamcmdPathInput: document.getElementById("steamcmdPathInput"),
+    changenoteInput: document.getElementById("changenoteInput"),
+    copyChangenoteBtn: document.getElementById("copyChangenoteBtn"),
+    uploadPreviewBtn: document.getElementById("uploadPreviewBtn"),
+    uploadPlanContainer: document.getElementById("uploadPlanContainer"),
+    uploadResultSection: document.getElementById("uploadResultSection"),
+    uploadResultTitle: document.getElementById("uploadResultTitle"),
+    uploadResultBox: document.getElementById("uploadResultBox"),
+    selectedUploadModsCounter: document.getElementById("selectedUploadModsCounter"),
+    uploadFooterActions: document.getElementById("uploadFooterActions"),
+    launchScsBtn: document.getElementById("launchScsBtn"),
+    uploadSteamcmdBtn: document.getElementById("uploadSteamcmdBtn"),
+    uploadConfirmBar: document.getElementById("uploadConfirmBar"),
+    uploadConfirmText: document.getElementById("uploadConfirmText"),
+    cancelUploadBtn: document.getElementById("cancelUploadBtn"),
+    confirmUploadBtn: document.getElementById("confirmUploadBtn"),
 
     toastContainer: document.getElementById("toastContainer"),
   };
@@ -291,9 +324,83 @@
       }
     });
 
+    // Stage 3 Workshop Upload Panel
+    el.openUploadPanelBtn.addEventListener("click", () => openUploadDrawer(el.openUploadPanelBtn));
+    el.uploadDrawerCloseBtn.addEventListener("click", closeUploadDrawer);
+    el.uploadDrawerBackdrop.addEventListener("click", closeUploadDrawer);
+    el.uploadPreviewBtn.addEventListener("click", runUploadPreview);
+    el.launchScsBtn.addEventListener("click", runLaunchScsUploader);
+    el.uploadSteamcmdBtn.addEventListener("click", showUploadConfirmation);
+    el.cancelUploadBtn.addEventListener("click", hideUploadConfirmation);
+    el.confirmUploadBtn.addEventListener("click", runSteamcmdUpload);
+    el.steamcmdPathInput.addEventListener("input", updateUploadToolStatusUI);
+    el.copyChangenoteBtn.addEventListener("click", () => {
+      const note = el.changenoteInput.value.trim();
+      if (note) copyText(note, "Copied changenote.");
+    });
+
+    el.uploadPlanContainer.addEventListener("change", (event) => {
+      const cb = event.target.closest("input[data-upload-folder]");
+      if (!cb) return;
+      const folder = cb.dataset.uploadFolder;
+      if (cb.checked) {
+        state.selectedUploadFolders.add(folder);
+      } else {
+        state.selectedUploadFolders.delete(folder);
+      }
+      hideUploadConfirmation();
+      updateSelectedUploadUI();
+    });
+
+    el.uploadPlanContainer.addEventListener("click", (event) => {
+      const selectAllBtn = event.target.closest("[data-upload-select-all]");
+      if (selectAllBtn && state.uploadPreview) {
+        state.uploadPreview.mods.forEach((m) => state.selectedUploadFolders.add(m.folder_name));
+        syncUploadCheckboxes();
+        hideUploadConfirmation();
+        updateSelectedUploadUI();
+        return;
+      }
+      const clearAllBtn = event.target.closest("[data-upload-clear-all]");
+      if (clearAllBtn) {
+        state.selectedUploadFolders.clear();
+        syncUploadCheckboxes();
+        hideUploadConfirmation();
+        updateSelectedUploadUI();
+        return;
+      }
+      const copyPathBtn = event.target.closest("[data-copy-upload-path]");
+      if (copyPathBtn) {
+        const mod = findUploadMod(copyPathBtn.dataset.copyUploadPath);
+        if (mod) copyText(mod.content_folder, `Copied path for ${mod.folder_name}`);
+        return;
+      }
+      const copyDescBtn = event.target.closest("[data-copy-upload-desc]");
+      if (copyDescBtn) {
+        const mod = findUploadMod(copyDescBtn.dataset.copyUploadDesc);
+        if (mod) copyText(mod.updated_description, `Copied Steam description for ${mod.folder_name}`);
+        return;
+      }
+      const copyVdfBtn = event.target.closest("[data-copy-upload-vdf]");
+      if (copyVdfBtn) {
+        const mod = findUploadMod(copyVdfBtn.dataset.copyUploadVdf);
+        if (mod) copyText(mod.vdf_content, `Copied VDF for ${mod.folder_name}`);
+        return;
+      }
+      const copyIdBtn = event.target.closest("[data-copy-id]");
+      if (copyIdBtn) {
+        copyText(copyIdBtn.dataset.copyId, `Copied Workshop ID: ${copyIdBtn.dataset.copyId}`);
+      }
+    });
+
     // Global Keyboard Shortcuts: Esc, "/", "r"
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
+        if (state.uploadDrawerOpen) {
+          event.preventDefault();
+          closeUploadDrawer();
+          return;
+        }
         if (state.updateDrawerOpen) {
           event.preventDefault();
           closeUpdateDrawer();
@@ -427,6 +534,18 @@
         state.defaultExtractorDir = config.extractor_dir.trim();
         el.extractorDirInput.value = state.defaultExtractorDir;
       }
+
+      state.scsUploaderPath =
+        typeof config.scs_uploader_path === "string"
+          ? config.scs_uploader_path.trim()
+          : "";
+      state.steamcmdPath =
+        typeof config.steamcmd_path === "string"
+          ? config.steamcmd_path.trim()
+          : "";
+      el.steamLoginInput.value = steamUser;
+      el.steamcmdPathInput.value = state.steamcmdPath;
+      updateUploadToolStatusUI();
 
       if (Array.isArray(config.ids)) {
         state.configIds = config.ids
@@ -608,6 +727,12 @@
 
     if (el.updateTargetTag) {
       el.updateTargetTag.textContent = `Target: ${gv.raw || shortVer}`;
+    }
+    if (el.uploadTargetTag) {
+      el.uploadTargetTag.textContent = `Target: ${gv.raw || shortVer}`;
+    }
+    if (el.changenoteInput && !el.changenoteInput.value.trim()) {
+      el.changenoteInput.value = `Updated for ETS2 ${gv.raw || shortVer}`;
     }
   }
 
@@ -1138,6 +1263,9 @@
   function openUpdateDrawer(triggerElement) {
     if (state.activeDrawerModId !== null) {
       closeDrawer();
+    }
+    if (state.uploadDrawerOpen) {
+      closeUploadDrawer();
     }
     state.lastFocusedElement = triggerElement || document.activeElement;
     state.updateDrawerOpen = true;
@@ -1698,6 +1826,401 @@
     `;
     el.applyResultSection.classList.remove("hidden");
     el.applyResultSection.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  // =========================================================================
+  // Stage 3: Steam Workshop Upload Drawer
+  // =========================================================================
+
+  function openUploadDrawer(triggerElement) {
+    if (state.activeDrawerModId !== null) {
+      closeDrawer();
+    }
+    if (state.updateDrawerOpen) {
+      closeUpdateDrawer();
+    }
+    state.lastFocusedElement = triggerElement || document.activeElement;
+    state.uploadDrawerOpen = true;
+    hideUploadError();
+    hideUploadConfirmation();
+
+    if (state.report && state.report.game_version) {
+      const ver = state.report.game_version.raw || formatShortGameVersion(state.report.game_version);
+      el.uploadTargetTag.textContent = `Target: ${ver}`;
+      if (!el.changenoteInput.value.trim()) {
+        el.changenoteInput.value = `Updated for ETS2 ${ver}`;
+      }
+    }
+    if (!el.steamLoginInput.value.trim()) {
+      el.steamLoginInput.value = el.steamUserInput.value.trim() || "penu01";
+    }
+    updateUploadToolStatusUI();
+
+    el.uploadDrawerBackdrop.classList.remove("hidden");
+    el.uploadDrawer.classList.remove("hidden");
+    document.body.classList.add("drawer-open");
+
+    requestAnimationFrame(() => {
+      el.uploadDrawerBackdrop.classList.add("is-open");
+      el.uploadDrawer.classList.add("is-open");
+      el.uploadDrawerCloseBtn.focus();
+    });
+  }
+
+  function closeUploadDrawer() {
+    state.uploadDrawerOpen = false;
+    hideUploadConfirmation();
+    el.uploadDrawerBackdrop.classList.remove("is-open");
+    el.uploadDrawer.classList.remove("is-open");
+    document.body.classList.remove("drawer-open");
+
+    const focusTarget = state.lastFocusedElement;
+    state.lastFocusedElement = null;
+
+    window.setTimeout(() => {
+      if (!state.uploadDrawerOpen) {
+        el.uploadDrawerBackdrop.classList.add("hidden");
+        el.uploadDrawer.classList.add("hidden");
+        if (focusTarget && typeof focusTarget.focus === "function" && document.contains(focusTarget)) {
+          focusTarget.focus();
+        }
+      }
+    }, 200);
+  }
+
+  function showUploadError(message) {
+    el.uploadErrorMessage.textContent = message;
+    el.uploadErrorBanner.classList.remove("hidden");
+  }
+
+  function hideUploadError() {
+    el.uploadErrorBanner.classList.add("hidden");
+    el.uploadErrorMessage.textContent = "";
+  }
+
+  function updateUploadToolStatusUI() {
+    const hasScs = Boolean(state.scsUploaderPath);
+    el.scsToolStatus.textContent = hasScs ? "Installed" : "Not Found";
+    el.scsToolStatus.className = `status-badge ${hasScs ? "status-up_to_date" : "status-unknown"}`;
+    el.scsToolStatus.title = hasScs ? state.scsUploaderPath : "SCS Workshop Uploader not detected";
+
+    const cmdPath = el.steamcmdPathInput.value.trim() || state.steamcmdPath;
+    const hasSteamcmd = Boolean(cmdPath);
+    el.steamcmdToolStatus.textContent = hasSteamcmd ? "Installed" : "Not Found";
+    el.steamcmdToolStatus.className = `status-badge ${hasSteamcmd ? "status-up_to_date" : "status-unknown"}`;
+    el.steamcmdToolStatus.title = hasSteamcmd
+      ? cmdPath
+      : "SteamCMD not found. Install steamcmd.exe or specify its path above.";
+
+    updateSelectedUploadUI();
+  }
+
+  function setStage3Busy(isBusy, activeBtn) {
+    state.uploadBusy = isBusy;
+    [el.uploadPreviewBtn, el.launchScsBtn, el.uploadSteamcmdBtn, el.confirmUploadBtn].forEach((btn) => {
+      btn.disabled = isBusy;
+      btn.classList.toggle("is-loading", isBusy && btn === activeBtn);
+    });
+    if (!isBusy) {
+      updateSelectedUploadUI();
+    }
+  }
+
+  function findUploadMod(folderName) {
+    if (!state.uploadPreview || !Array.isArray(state.uploadPreview.mods)) return null;
+    return state.uploadPreview.mods.find((m) => m.folder_name === folderName) || null;
+  }
+
+  async function runUploadPreview() {
+    if (state.uploadBusy) return;
+    hideUploadError();
+    hideUploadConfirmation();
+    setStage3Busy(true, el.uploadPreviewBtn);
+
+    const labelEl = el.uploadPreviewBtn.querySelector(".btn-label");
+    labelEl.textContent = "Preparing...";
+
+    const payload = {};
+    const steamUser = el.steamUserInput.value.trim();
+    const localRepo = el.localRepoInput.value.trim();
+    const changenote = el.changenoteInput.value.trim();
+    const steamcmdPath = el.steamcmdPathInput.value.trim();
+    if (steamUser) payload.steam_user = steamUser;
+    if (localRepo) payload.local_repo = localRepo;
+    if (state.configIds.length > 0) payload.ids = state.configIds;
+    if (changenote) payload.changenote = changenote;
+    if (steamcmdPath) payload.steamcmd_path = steamcmdPath;
+    if (state.report && state.report.game_version && state.report.game_version.raw) {
+      payload.target_version = state.report.game_version.raw;
+    }
+
+    try {
+      const preview = await postJson("/api/upload/preview", payload);
+      if (Array.isArray(preview.mods)) {
+        preview.mods = sortDiffModsNaturally(preview.mods);
+      }
+      state.uploadPreview = preview;
+      if (typeof preview.scs_uploader_path === "string") {
+        state.scsUploaderPath = preview.scs_uploader_path.trim();
+      }
+      if (typeof preview.steamcmd_path === "string" && !el.steamcmdPathInput.value.trim()) {
+        state.steamcmdPath = preview.steamcmd_path.trim();
+        el.steamcmdPathInput.value = state.steamcmdPath;
+      }
+      if (preview.target_version) {
+        el.uploadTargetTag.textContent = `Target: ${preview.target_version}`;
+      }
+      if (preview.changenote && !el.changenoteInput.value.trim()) {
+        el.changenoteInput.value = preview.changenote;
+      }
+      state.selectedUploadFolders = new Set(
+        (preview.mods || []).map((m) => m.folder_name)
+      );
+      renderUploadPreview(preview);
+      updateUploadToolStatusUI();
+    } catch (err) {
+      showUploadError(err instanceof Error ? err.message : String(err));
+    } finally {
+      labelEl.textContent = "Prepare Upload Plan";
+      setStage3Busy(false, null);
+    }
+  }
+
+  function renderUploadPreview(preview) {
+    const mods = Array.isArray(preview.mods) ? preview.mods : [];
+    if (mods.length === 0) {
+      el.uploadPlanContainer.innerHTML = `<p class="drawer-muted-note">No matched local + Steam Workshop mods found to upload.</p>`;
+      return;
+    }
+
+    const itemsHtml = mods
+      .map((mod) => {
+        const checked = state.selectedUploadFolders.has(mod.folder_name) ? "checked" : "";
+        const verHtml =
+          mod.current_workshop_version && mod.local_version
+            ? `<span class="diff-ver-delta">${escapeHtml(mod.current_workshop_version)} → ${escapeHtml(mod.local_version)}</span>`
+            : "";
+        return `
+          <div class="diff-mod-item">
+            <div class="diff-mod-row">
+              <label class="diff-mod-check">
+                <input type="checkbox" data-upload-folder="${escapeHtml(mod.folder_name)}" ${checked} />
+                <span>${escapeHtml(mod.folder_name)}</span>
+              </label>
+              <div class="diff-mod-stats">
+                <button type="button" class="id-pill" data-copy-id="${escapeHtml(mod.published_file_id)}" title="Copy Workshop ID">
+                  <span>${escapeHtml(mod.published_file_id)}</span>
+                  ${iconCopy()}
+                </button>
+                ${verHtml}
+              </div>
+            </div>
+
+            <div class="upload-mod-actions">
+              <button type="button" class="action-btn" data-copy-upload-path="${escapeHtml(mod.folder_name)}" title="${escapeHtml(mod.content_folder)}">Copy Path</button>
+              <button type="button" class="action-btn" data-copy-upload-desc="${escapeHtml(mod.folder_name)}">Copy Description</button>
+              <button type="button" class="action-btn" data-copy-upload-vdf="${escapeHtml(mod.folder_name)}">Copy VDF</button>
+            </div>
+
+            <details class="diff-details">
+              <summary>VDF &amp; Description Preview</summary>
+              <div class="diff-details-body">
+                <div>
+                  <div class="upload-preview-header">
+                    <h4 class="diff-subhead">Rebased Steam Description${mod.description_changed ? " (Updated)" : ""}</h4>
+                    <button type="button" class="action-btn" data-copy-upload-desc="${escapeHtml(mod.folder_name)}">Copy</button>
+                  </div>
+                  <pre class="upload-code-block">${escapeHtml(mod.updated_description || "")}</pre>
+                </div>
+                <div>
+                  <div class="upload-preview-header">
+                    <h4 class="diff-subhead">SteamCMD VDF</h4>
+                    <button type="button" class="action-btn" data-copy-upload-vdf="${escapeHtml(mod.folder_name)}">Copy VDF</button>
+                  </div>
+                  <pre class="upload-code-block">${escapeHtml(mod.vdf_content || "")}</pre>
+                </div>
+              </div>
+            </details>
+          </div>
+        `;
+      })
+      .join("");
+
+    el.uploadPlanContainer.innerHTML = `
+      <div class="diff-select-bar">
+        <span class="result-counter">${mods.length} matched ${mods.length === 1 ? "mod" : "mods"} ready</span>
+        <div class="diff-select-actions">
+          <button type="button" class="action-btn" data-upload-select-all="true">Select All</button>
+          <button type="button" class="action-btn" data-upload-clear-all="true">Clear</button>
+        </div>
+      </div>
+      <div class="diff-mod-list">${itemsHtml}</div>
+    `;
+  }
+
+  function syncUploadCheckboxes() {
+    el.uploadPlanContainer.querySelectorAll("input[data-upload-folder]").forEach((cb) => {
+      cb.checked = state.selectedUploadFolders.has(cb.dataset.uploadFolder);
+    });
+  }
+
+  function updateSelectedUploadUI() {
+    const total = state.uploadPreview && Array.isArray(state.uploadPreview.mods)
+      ? state.uploadPreview.mods.length
+      : 0;
+    const count = state.selectedUploadFolders.size;
+    el.selectedUploadModsCounter.textContent = total > 0
+      ? `${count} / ${total} mods selected`
+      : "0 mods selected";
+
+    const hasScs = Boolean(state.scsUploaderPath);
+    el.launchScsBtn.disabled = state.uploadBusy || !hasScs;
+    el.launchScsBtn.title = hasScs
+      ? `Launch ${state.scsUploaderPath}`
+      : "SCS Workshop Uploader not found on this machine";
+
+    const hasSteamcmd = Boolean(el.steamcmdPathInput.value.trim() || state.steamcmdPath);
+    el.uploadSteamcmdBtn.disabled = state.uploadBusy || count === 0 || !hasSteamcmd;
+    el.uploadSteamcmdBtn.title = !hasSteamcmd
+      ? "SteamCMD not found — enter SteamCMD path above or use Launch SCS Uploader"
+      : count === 0
+        ? "Prepare upload plan and select at least one mod"
+        : "Upload selected mods via SteamCMD";
+  }
+
+  function showUploadConfirmation() {
+    const count = state.selectedUploadFolders.size;
+    if (count === 0) return;
+    el.uploadConfirmText.textContent = `Upload ${count} ${count === 1 ? "mod" : "mods"} to Steam Workshop via SteamCMD?`;
+    el.uploadFooterActions.classList.add("hidden");
+    el.uploadConfirmBar.classList.remove("hidden");
+    el.confirmUploadBtn.focus();
+  }
+
+  function hideUploadConfirmation() {
+    el.uploadConfirmBar.classList.add("hidden");
+    el.uploadFooterActions.classList.remove("hidden");
+  }
+
+  async function runLaunchScsUploader() {
+    if (state.uploadBusy) return;
+    hideUploadError();
+    setStage3Busy(true, el.launchScsBtn);
+
+    const payload = {};
+    if (state.scsUploaderPath) payload.scs_uploader_path = state.scsUploaderPath;
+
+    try {
+      await postJson("/api/upload/launch-scs", payload);
+      showToast("SCS Workshop Uploader launched.", "success");
+    } catch (err) {
+      showUploadError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setStage3Busy(false, null);
+    }
+  }
+
+  async function runSteamcmdUpload() {
+    if (state.uploadBusy || state.selectedUploadFolders.size === 0) return;
+    hideUploadError();
+
+    const labelEl = el.confirmUploadBtn.querySelector(".btn-label");
+    labelEl.textContent = "Uploading...";
+    setStage3Busy(true, el.confirmUploadBtn);
+
+    const payload = {
+      mods: Array.from(state.selectedUploadFolders),
+      dry_run: false,
+    };
+    const steamUser = el.steamUserInput.value.trim();
+    const steamLogin = el.steamLoginInput.value.trim();
+    const localRepo = el.localRepoInput.value.trim();
+    const changenote = el.changenoteInput.value.trim();
+    const steamcmdPath = el.steamcmdPathInput.value.trim();
+
+    if (steamUser) payload.steam_user = steamUser;
+    if (steamLogin) payload.steam_login = steamLogin;
+    if (localRepo) payload.local_repo = localRepo;
+    if (state.configIds.length > 0) payload.ids = state.configIds;
+    if (changenote) payload.changenote = changenote;
+    if (steamcmdPath) payload.steamcmd_path = steamcmdPath;
+    if (state.uploadPreview && state.uploadPreview.target_version) {
+      payload.target_version = state.uploadPreview.target_version;
+    }
+
+    try {
+      const result = await postJson("/api/upload/steamcmd", payload);
+      hideUploadConfirmation();
+      renderUploadResult(result);
+
+      if (result.succeeded_count > 0) {
+        showToast(
+          `Uploaded ${result.succeeded_count} ${result.succeeded_count === 1 ? "mod" : "mods"} to Steam Workshop.`,
+          "success"
+        );
+        await fetchReport();
+      } else {
+        showToast("No mods were uploaded. Review outcomes below.", "error");
+      }
+    } catch (err) {
+      showUploadError(err instanceof Error ? err.message : String(err));
+    } finally {
+      labelEl.textContent = "Confirm & Upload";
+      setStage3Busy(false, null);
+    }
+  }
+
+  function renderUploadResult(result) {
+    el.uploadResultTitle.textContent = result.dry_run
+      ? "SteamCMD Dry Run Result"
+      : "SteamCMD Upload Result";
+
+    const outcomes = Array.isArray(result.outcomes)
+      ? sortDiffModsNaturally(result.outcomes)
+      : [];
+
+    const rowsHtml = outcomes
+      .map((o) => {
+        let badgeClass = "status-unknown";
+        let badgeLabel = "Dry Run";
+        if (o.status === "success") {
+          badgeClass = "status-up_to_date";
+          badgeLabel = "Success";
+        } else if (o.status === "auth_required") {
+          badgeClass = "status-outdated";
+          badgeLabel = "Auth Required";
+        } else if (o.status === "failed") {
+          badgeClass = "status-failed";
+          badgeLabel = "Failed";
+        }
+        const excerptHtml = o.output_excerpt
+          ? `<pre class="upload-code-block">${escapeHtml(o.output_excerpt)}</pre>`
+          : "";
+        return `
+          <div class="outcome-row">
+            <div>
+              <div class="outcome-name">${escapeHtml(o.folder_name)} (${escapeHtml(o.published_file_id)})</div>
+              <div class="outcome-msg">${escapeHtml(o.message || "")}</div>
+              ${excerptHtml}
+            </div>
+            <span class="status-badge ${badgeClass}">${badgeLabel}</span>
+          </div>
+        `;
+      })
+      .join("");
+
+    el.uploadResultBox.innerHTML = `
+      <div class="step-result">
+        <div class="step-result-meta">
+          <span>Target: ${escapeHtml(result.target_version || "—")}</span>
+          <span>Succeeded: ${escapeHtml(String(result.succeeded_count ?? 0))}</span>
+          <span>Failed: ${escapeHtml(String(result.failed_count ?? 0))}</span>
+        </div>
+      </div>
+      <div class="outcome-list">${rowsHtml}</div>
+    `;
+    el.uploadResultSection.classList.remove("hidden");
+    el.uploadResultSection.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
 
   // =========================================================================

@@ -194,6 +194,15 @@
             <span>Local Update (Diff)</span>
           </button>
 
+          <button type="button" class="btn btn-secondary" id="openUploadPanelBtn">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="17 8 12 3 7 8" />
+              <line x1="12" y1="3" x2="12" y2="15" />
+            </svg>
+            <span>Workshop Upload</span>
+          </button>
+
           <button type="button" class="btn btn-secondary" id="downloadJsonBtn" disabled>
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
@@ -367,6 +376,131 @@
         <button type="button" class="btn btn-primary btn-sm" id="confirmApplyBtn">
           <span class="btn-spinner" aria-hidden="true"></span>
           <span class="btn-label">Confirm &amp; Write</span>
+        </button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Stage 3 Slide-over Steam Workshop Upload Drawer -->
+  <div class="drawer-backdrop hidden" id="uploadDrawerBackdrop" aria-hidden="true"></div>
+  <aside
+    class="detail-drawer update-drawer hidden"
+    id="uploadDrawer"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="uploadDrawerTitle"
+  >
+    <div class="drawer-header">
+      <div class="drawer-header-top">
+        <div class="update-header-title-group">
+          <h2 class="drawer-title" id="uploadDrawerTitle">Workshop Upload</h2>
+          <span class="update-target-tag" id="uploadTargetTag">Target: —</span>
+        </div>
+        <button type="button" class="drawer-close-btn" id="uploadDrawerCloseBtn" aria-label="Close upload panel" title="Close (Esc)">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="drawer-body update-drawer-body">
+      <!-- Inline Stage 3 Error -->
+      <div class="error-banner hidden" id="uploadErrorBanner" role="alert">
+        <span class="error-dot" aria-hidden="true"></span>
+        <div class="error-banner-body">
+          <strong class="error-banner-title">Upload operation failed</strong>
+          <p class="error-banner-message" id="uploadErrorMessage"></p>
+        </div>
+      </div>
+
+      <!-- Step 1: Tool Status & Settings -->
+      <section class="step-section">
+        <div class="step-header">
+          <div class="step-title-row">
+            <span class="step-num">01</span>
+            <h3 class="drawer-section-title">Tool Status &amp; Settings</h3>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="uploadPreviewBtn">
+            <span class="btn-spinner btn-spinner-light" aria-hidden="true"></span>
+            <span class="btn-label">Prepare Upload Plan</span>
+          </button>
+        </div>
+
+        <div class="tool-status-strip">
+          <div class="tool-status-item">
+            <span class="tool-status-name">SCS Workshop Uploader</span>
+            <span class="status-badge status-unknown" id="scsToolStatus">Checking...</span>
+          </div>
+          <div class="tool-status-item">
+            <span class="tool-status-name">SteamCMD</span>
+            <span class="status-badge status-unknown" id="steamcmdToolStatus">Checking...</span>
+          </div>
+        </div>
+
+        <div class="step-inputs upload-inputs-grid">
+          <div class="control-field">
+            <label for="steamLoginInput">Steam Login <span class="label-optional">(cached login, no password)</span></label>
+            <input type="text" id="steamLoginInput" spellcheck="false" placeholder="penu01" />
+          </div>
+          <div class="control-field">
+            <label for="steamcmdPathInput">SteamCMD Path <span class="label-optional">(optional)</span></label>
+            <input type="text" id="steamcmdPathInput" spellcheck="false" placeholder="C:\steamcmd\steamcmd.exe" />
+          </div>
+          <div class="control-field full-span">
+            <label for="changenoteInput">Changenote</label>
+            <div class="input-with-actions">
+              <input type="text" id="changenoteInput" spellcheck="false" placeholder="Updated for ETS2 1.62.4.2s" />
+              <button type="button" class="input-helper-btn copy-changenote-btn" id="copyChangenoteBtn" title="Copy changenote">Copy</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Step 2: Upload Plan & Copy-Ready Assets -->
+      <section class="step-section">
+        <div class="step-header">
+          <div class="step-title-row">
+            <span class="step-num">02</span>
+            <h3 class="drawer-section-title">Upload Plan &amp; Copy-Ready Assets</h3>
+          </div>
+        </div>
+
+        <div id="uploadPlanContainer">
+          <p class="drawer-muted-note">Click "Prepare Upload Plan" to match local mods with Steam Workshop items and generate copy-ready descriptions and VDF files.</p>
+        </div>
+      </section>
+
+      <!-- Step 3: Upload Outcomes -->
+      <section class="step-section hidden" id="uploadResultSection">
+        <div class="step-title-row">
+          <span class="step-num">03</span>
+          <h3 class="drawer-section-title" id="uploadResultTitle">Upload Result</h3>
+        </div>
+        <div id="uploadResultBox"></div>
+      </section>
+    </div>
+
+    <div class="drawer-footer update-drawer-footer">
+      <div class="update-footer-left">
+        <span class="result-counter" id="selectedUploadModsCounter">0 mods selected</span>
+      </div>
+      <div class="update-footer-actions" id="uploadFooterActions">
+        <button type="button" class="btn btn-secondary btn-sm" id="launchScsBtn" disabled>
+          <span class="btn-spinner btn-spinner-light" aria-hidden="true"></span>
+          <span class="btn-label">Launch SCS Uploader</span>
+        </button>
+        <button type="button" class="btn btn-primary btn-sm" id="uploadSteamcmdBtn" disabled>
+          <span class="btn-label">Upload via SteamCMD</span>
+        </button>
+      </div>
+      <div class="update-confirm-bar hidden" id="uploadConfirmBar">
+        <span class="update-confirm-text" id="uploadConfirmText"></span>
+        <button type="button" class="btn btn-secondary btn-sm" id="cancelUploadBtn">Cancel</button>
+        <button type="button" class="btn btn-primary btn-sm" id="confirmUploadBtn">
+          <span class="btn-spinner" aria-hidden="true"></span>
+          <span class="btn-label">Confirm &amp; Upload</span>
         </button>
       </div>
     </div>

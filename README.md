@@ -42,6 +42,15 @@ cargo run -- --update --dry-run --local-repo C:\Users\penu\Documents\GitHub\ETS2
 
 # Stage 2: Apply updates to specific mods
 cargo run -- --update --mods ETS2-2X-MOD,ETS2-4X-MOD --local-repo C:\Users\penu\Documents\GitHub\ETS2-ATS-XP-Mods
+
+# Stage 3: Preview Steam Workshop VDFs & rebased descriptions (dry-run)
+cargo run -- --upload --dry-run --local-repo C:\Users\penu\Documents\GitHub\ETS2-ATS-XP-Mods
+
+# Stage 3: Upload selected mods via SteamCMD (uses cached SteamCMD login)
+cargo run -- --upload --mods ETS2-2X-MOD --changenote "Updated for ETS2 1.62.4.2s" --steamcmd-path C:\steamcmd\steamcmd.exe
+
+# Stage 3: Launch SCS Workshop Uploader GUI
+cargo run -- --launch-scs-uploader
 ```
 
 ## Web UI Endpoints
@@ -49,11 +58,14 @@ cargo run -- --update --mods ETS2-2X-MOD,ETS2-4X-MOD --local-repo C:\Users\penu\
 When running with `--ui`, the local server exposes:
 - `GET /` — Interactive ETS2 Workshop dashboard
 - `GET /api/health` — Server health check (`{"status":"ok"}`)
-- `GET /api/config` — Default `steam_user`, `local_repo`, `ids`, `game_dir`, and `extractor_dir`
+- `GET /api/config` — Default `steam_user`, `local_repo`, `ids`, `game_dir`, `extractor_dir`, `scs_uploader_path`, and `steamcmd_path`
 - `GET /api/report?steam_user=<user>&local_repo=<path>&ids=<csv>` — Live `CliReport` JSON
 - `POST /api/extract` — Backup `def.scs` and run `scs_extractor.exe`
 - `POST /api/diff` — Preview vanilla `economy_data.sii` & `description.txt` diff per mod
 - `POST /api/update` — Rebase selected local mods (supports `dry_run: true`)
+- `POST /api/upload/preview` — Generate VDFs and rebased live Steam descriptions per mod
+- `POST /api/upload/steamcmd` — Upload selected mods via SteamCMD (supports `dry_run: true`)
+- `POST /api/upload/launch-scs` — Launch SCS Workshop Uploader (`mod_tools.exe`)
 
 ## Testing
 

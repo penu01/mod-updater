@@ -15,8 +15,13 @@ use tokio::net::TcpListener;
 use crate::extractor::{extract_def_scs, resolve_default_extractor_dir};
 use crate::game_version::fetch_latest_ets2_version;
 use crate::local_mods::validate_local_repo_path;
+use crate::models::LaunchScsResponse;
 use crate::updater::{apply_updates, preview_updates};
-use crate::{generate_report, ReportRequest};
+use crate::uploader::{
+    detect_scs_uploader_path, launch_scs_uploader, prepare_upload_plan, run_steamcmd_uploads,
+    validate_executable_path, validate_steam_login,
+};
+use crate::{fetch_workshop_mods, generate_report, ReportRequest};
 
 const INDEX_HTML: &str = include_str!("../ui/index.html");
 const STYLES_CSS: &str = include_str!("../ui/styles.css");
@@ -32,6 +37,8 @@ pub struct AppState {
     pub default_ids: Vec<String>,
     pub default_game_dir: PathBuf,
     pub default_extractor_dir: Option<PathBuf>,
+    pub default_scs_uploader_path: Option<PathBuf>,
+    pub default_steamcmd_path: Option<PathBuf>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -46,6 +53,8 @@ pub struct ConfigResponse {
     pub ids: Vec<String>,
     pub game_dir: String,
     pub extractor_dir: Option<String>,
+    pub scs_uploader_path: Option<String>,
+    pub steamcmd_path: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -80,6 +89,37 @@ pub struct UpdateRequest {
     pub dry_run: bool,
 }
 
+#[derive(Debug, Deserialize, Default)]
+pub struct UploadPreviewRequest {
+    pub steam_user: Option<String>,
+    pub local_repo: Option<String>,
+    pub ids: Option<Vec<String>>,
+    pub target_version: Option<String>,
+    pub changenote: Option<String>,
+    pub mods: Option<Vec<String>>,
+    pub steamcmd_path: Option<String>,
+    pub scs_uploader_path: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct UploadSteamCmdRequest {
+    pub steam_user: Option<String>,
+    pub steam_login: Option<String>,
+    pub local_repo: Option<String>,
+    pub ids: Option<Vec<String>>,
+    pub target_version: Option<String>,
+    pub changenote: Option<String>,
+    pub mods: Option<Vec<String>>,
+    pub steamcmd_path: Option<String>,
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct LaunchScsRequest {
+    pub scs_uploader_path: Option<String>,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ErrorResponse {
     pub error: String,
@@ -108,6 +148,9 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/extract", post(api_extract))
         .route("/api/diff", post(api_diff))
         .route("/api/update", post(api_update))
+        .route("/api/upload/preview", post(api_upload_preview))
+        .route("/api/upload/steamcmd", post(api_upload_steamcmd))
+        .route("/api/upload/launch-scs", post(api_upload_launch_scs))
         .with_state(state)
 }
 
@@ -152,6 +195,14 @@ async fn api_config(State(state): State<Arc<AppState>>) -> Json<ConfigResponse> 
         game_dir: state.default_game_dir.display().to_string(),
         extractor_dir: state
             .default_extractor_dir
+            .as_ref()
+            .map(|p| p.display().to_string()),
+        scs_uploader_path: state
+            .default_scs_uploader_path
+            .as_ref()
+            .map(|p| p.display().to_string()),
+        steamcmd_path: state
+            .default_steamcmd_path
             .as_ref()
             .map(|p| p.display().to_string()),
     })
@@ -370,6 +421,199 @@ async fn api_update(
     }
 }
 
+async fn api_upload_preview(
+    State(state): State<Arc<AppState>>,
+    Json(payload): Json<UploadPreviewRequest>,
+) -> Response {
+    let Some(local_repo) =
+        non_empty_path(payload.local_repo).or_else(|| state.default_local_repo.clone())
+    else {
+        return bad_request("local_repo must be provided");
+    };
+    if let Err(err) = validate_local_repo_path(&local_repo) {
+        return bad_request(format!("Invalid local_repo: {err:#}"));
+    }
+
+    let explicit_steamcmd = non_empty_path(payload.steamcmd_path);
+    if let Some(ref p) = explicit_steamcmd {
+        if let Err(err) = validate_executable_path(p, "steamcmd_path") {
+            return bad_request(format!("{err:#}"));
+        }
+    }
+    let explicit_scs = non_empty_path(payload.scs_uploader_path);
+    if let Some(ref p) = explicit_scs {
+        if let Err(err) = validate_executable_path(p, "scs_uploader_path") {
+            return bad_request(format!("{err:#}"));
+        }
+    }
+
+    let steam_user = payload
+        .steam_user
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| state.default_steam_user.clone());
+
+    let ids = payload.ids.or_else(|| {
+        if state.default_ids.is_empty() {
+            None
+        } else {
+            Some(state.default_ids.clone())
+        }
+    });
+
+    let target_version = match resolve_target_version(&state.client, payload.target_version).await {
+        Ok(v) => v,
+        Err(err) => return internal_error(err),
+    };
+
+    let workshop_mods = match fetch_workshop_mods(&state.client, &steam_user, ids).await {
+        Ok((mods, _)) => mods,
+        Err(err) => return internal_error(err),
+    };
+
+    let effective_steamcmd = explicit_steamcmd.or_else(|| state.default_steamcmd_path.clone());
+    let effective_scs = explicit_scs.or_else(|| state.default_scs_uploader_path.clone());
+    let changenote = payload.changenote;
+    let mods = payload.mods;
+
+    match tokio::task::spawn_blocking(move || {
+        prepare_upload_plan(
+            &workshop_mods,
+            &local_repo,
+            &steam_user,
+            &target_version,
+            changenote.as_deref(),
+            mods.as_deref(),
+            effective_steamcmd.as_deref(),
+            effective_scs.as_deref(),
+        )
+    })
+    .await
+    {
+        Ok(Ok(preview)) => Json(preview).into_response(),
+        Ok(Err(err)) => internal_error(err),
+        Err(join_err) => internal_error(anyhow::anyhow!("Upload preview task failed: {join_err}")),
+    }
+}
+
+async fn api_upload_steamcmd(
+    State(state): State<Arc<AppState>>,
+    Json(payload): Json<UploadSteamCmdRequest>,
+) -> Response {
+    let Some(local_repo) =
+        non_empty_path(payload.local_repo).or_else(|| state.default_local_repo.clone())
+    else {
+        return bad_request("local_repo must be provided");
+    };
+    if let Err(err) = validate_local_repo_path(&local_repo) {
+        return bad_request(format!("Invalid local_repo: {err:#}"));
+    }
+
+    let steam_user = payload
+        .steam_user
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| state.default_steam_user.clone());
+
+    let steam_login = payload
+        .steam_login
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| steam_user.clone());
+
+    if let Err(err) = validate_steam_login(&steam_login) {
+        return bad_request(format!("{err:#}"));
+    }
+
+    let explicit_steamcmd = non_empty_path(payload.steamcmd_path);
+    if let Some(ref p) = explicit_steamcmd {
+        if let Err(err) = validate_executable_path(p, "steamcmd_path") {
+            return bad_request(format!("{err:#}"));
+        }
+    }
+
+    let effective_steamcmd = explicit_steamcmd.or_else(|| state.default_steamcmd_path.clone());
+    if !payload.dry_run {
+        let Some(ref exe) = effective_steamcmd else {
+            return bad_request(
+                "steamcmd.exe not found. Configure a valid steamcmd_path or use Launch SCS Uploader.",
+            );
+        };
+        if let Err(err) = validate_executable_path(exe, "steamcmd_path") {
+            return bad_request(format!("{err:#}"));
+        }
+    }
+
+    let ids = payload.ids.or_else(|| {
+        if state.default_ids.is_empty() {
+            None
+        } else {
+            Some(state.default_ids.clone())
+        }
+    });
+
+    let target_version = match resolve_target_version(&state.client, payload.target_version).await {
+        Ok(v) => v,
+        Err(err) => return internal_error(err),
+    };
+
+    let workshop_mods = match fetch_workshop_mods(&state.client, &steam_user, ids).await {
+        Ok((mods, _)) => mods,
+        Err(err) => return internal_error(err),
+    };
+
+    let changenote = payload.changenote;
+    let mods = payload.mods;
+    let dry_run = payload.dry_run;
+    let scs_path = state.default_scs_uploader_path.clone();
+
+    match tokio::task::spawn_blocking(move || {
+        let preview = prepare_upload_plan(
+            &workshop_mods,
+            &local_repo,
+            &steam_user,
+            &target_version,
+            changenote.as_deref(),
+            mods.as_deref(),
+            effective_steamcmd.as_deref(),
+            scs_path.as_deref(),
+        )?;
+        run_steamcmd_uploads(&preview, &steam_login, effective_steamcmd.as_deref(), dry_run)
+    })
+    .await
+    {
+        Ok(Ok(result)) => Json(result).into_response(),
+        Ok(Err(err)) => internal_error(err),
+        Err(join_err) => internal_error(anyhow::anyhow!("SteamCMD upload task failed: {join_err}")),
+    }
+}
+
+async fn api_upload_launch_scs(
+    State(state): State<Arc<AppState>>,
+    Json(payload): Json<LaunchScsRequest>,
+) -> Response {
+    let candidate = non_empty_path(payload.scs_uploader_path)
+        .or_else(|| state.default_scs_uploader_path.clone())
+        .or_else(|| detect_scs_uploader_path(None));
+
+    let Some(path) = candidate else {
+        return bad_request("SCS Workshop Uploader (mod_tools.exe) not found.");
+    };
+
+    if let Err(err) = validate_executable_path(&path, "scs_uploader_path") {
+        return bad_request(format!("{err:#}"));
+    }
+
+    match launch_scs_uploader(&path) {
+        Ok(()) => Json(LaunchScsResponse {
+            launched: true,
+            path: path.display().to_string(),
+        })
+        .into_response(),
+        Err(err) => internal_error(err),
+    }
+}
+
 pub async fn run_server(state: AppState, port: u16, open_browser: bool) -> Result<()> {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let listener = TcpListener::bind(addr)
@@ -435,6 +679,8 @@ mod tests {
             default_ids: vec!["2933707467".to_string()],
             default_game_dir: PathBuf::from(DEFAULT_GAME_DIR),
             default_extractor_dir: Some(PathBuf::from(r"C:\mods\test-repo\extractor")),
+            default_scs_uploader_path: Some(PathBuf::from(r"C:\scs\mod_tools.exe")),
+            default_steamcmd_path: None,
         });
         let router = build_router(state);
         let listener = TcpListener::bind("127.0.0.1:0")
@@ -478,6 +724,11 @@ mod tests {
             config.extractor_dir.as_deref(),
             Some(r"C:\mods\test-repo\extractor")
         );
+        assert_eq!(
+            config.scs_uploader_path.as_deref(),
+            Some(r"C:\scs\mod_tools.exe")
+        );
+        assert!(config.steamcmd_path.is_none());
 
         // Static assets
         let index_resp = client
@@ -576,6 +827,41 @@ mod tests {
             .await
             .expect("POST /api/update UNC");
         assert_eq!(upd_resp.status(), StatusCode::BAD_REQUEST);
+
+        // Stage 3: /api/upload/preview UNC
+        let up_prev_resp = client
+            .post(format!("{base_url}/api/upload/preview"))
+            .json(&serde_json::json!({
+                "local_repo": r"\\evil-host\share\mods"
+            }))
+            .send()
+            .await
+            .expect("POST /api/upload/preview UNC");
+        assert_eq!(up_prev_resp.status(), StatusCode::BAD_REQUEST);
+
+        // Stage 3: /api/upload/steamcmd UNC steamcmd_path
+        let up_cmd_resp = client
+            .post(format!("{base_url}/api/upload/steamcmd"))
+            .json(&serde_json::json!({
+                "local_repo": r"\\evil-host\share\mods",
+                "steamcmd_path": r"\\evil-host\share\steamcmd.exe",
+                "dry_run": true
+            }))
+            .send()
+            .await
+            .expect("POST /api/upload/steamcmd UNC");
+        assert_eq!(up_cmd_resp.status(), StatusCode::BAD_REQUEST);
+
+        // Stage 3: /api/upload/launch-scs UNC
+        let launch_resp = client
+            .post(format!("{base_url}/api/upload/launch-scs"))
+            .json(&serde_json::json!({
+                "scs_uploader_path": r"\\evil-host\share\mod_tools.exe"
+            }))
+            .send()
+            .await
+            .expect("POST /api/upload/launch-scs UNC");
+        assert_eq!(launch_resp.status(), StatusCode::BAD_REQUEST);
 
         handle.abort();
     }

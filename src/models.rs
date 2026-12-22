@@ -167,3 +167,65 @@ pub struct UpdateApplyResult {
     pub updated_count: usize,
     pub skipped_count: usize,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UploadModPlan {
+    pub published_file_id: String,
+    pub title: String,
+    pub folder_name: String,
+    pub content_folder: PathBuf,
+    pub current_workshop_version: Option<String>,
+    pub local_version: Option<String>,
+    pub updated_description: String,
+    pub description_changed: bool,
+    pub changenote: String,
+    pub vdf_content: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UploadPreview {
+    pub target_version: String,
+    pub changenote: String,
+    pub steam_user: String,
+    pub local_repo: PathBuf,
+    pub scs_uploader_path: Option<PathBuf>,
+    pub steamcmd_path: Option<PathBuf>,
+    pub mods: Vec<UploadModPlan>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UploadStatus {
+    Success,
+    DryRun,
+    AuthRequired,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UploadOutcome {
+    pub published_file_id: String,
+    pub title: String,
+    pub folder_name: String,
+    pub status: UploadStatus,
+    pub message: String,
+    pub output_excerpt: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UploadApplyResult {
+    pub dry_run: bool,
+    pub target_version: String,
+    pub changenote: String,
+    pub steam_login: String,
+    pub steamcmd_path: Option<PathBuf>,
+    pub outcomes: Vec<UploadOutcome>,
+    pub succeeded_count: usize,
+    pub failed_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LaunchScsResponse {
+    pub launched: bool,
+    pub path: String,
+}

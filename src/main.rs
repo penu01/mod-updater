@@ -7,6 +7,7 @@ mod models;
 mod server;
 mod steam_workshop;
 mod updater;
+mod uploader;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -22,16 +23,20 @@ use crate::extractor::{
 };
 use crate::game_version::fetch_latest_ets2_version;
 use crate::local_mods::{match_local_mod, scan_local_repo};
-use crate::models::{CliReport, DEFAULT_STEAM_USER, DEFAULT_WORKSHOP_IDS, ETS2_APP_ID};
+use crate::models::{CliReport, WorkshopMod, DEFAULT_STEAM_USER, DEFAULT_WORKSHOP_IDS, ETS2_APP_ID};
 use crate::server::{resolve_default_local_repo, run_server, AppState};
 use crate::steam_workshop::{discover_user_workshop_ids, fetch_workshop_mod_details};
 use crate::updater::{apply_updates, preview_updates, render_diff_cli};
+use crate::uploader::{
+    detect_scs_uploader_path, detect_steamcmd_path, launch_scs_uploader, prepare_upload_plan,
+    render_upload_preview_cli, run_steamcmd_uploads,
+};
 
 #[derive(Debug, Parser)]
 #[command(
     name = "mod-updater",
     version,
-    about = "ETS2 Steam Workshop mod version checker, local updater & Web UI"
+    about = "ETS2 Steam Workshop mod version checker, local updater, uploader & Web UI"
 )]
 struct Cli {
     /// Steam vanity username or SteamID64 whose ETS2 Workshop mods will be checked
@@ -66,13 +71,33 @@ struct Cli {
     #[arg(long)]
     update: bool,
 
-    /// Preview --update changes without writing any files to disk
+    /// Preview --update or --upload changes without writing files or uploading
     #[arg(long)]
     dry_run: bool,
 
-    /// Comma-separated local mod folder names to target for --diff / --update (e.g. ETS2-2X-MOD,ETS2-4X-MOD)
+    /// Comma-separated local mod folder names to target for --diff / --update / --upload (e.g. ETS2-2X-MOD,ETS2-4X-MOD)
     #[arg(long, value_delimiter = ',')]
     mods: Option<Vec<String>>,
+
+    /// Stage 3: Prepare VDF upload plan and upload selected mods via SteamCMD (combine with --dry-run to preview)
+    #[arg(long)]
+    upload: bool,
+
+    /// Stage 3: Steam Workshop changenote text (defaults to "Updated for ETS2 <version>")
+    #[arg(long)]
+    changenote: Option<String>,
+
+    /// Stage 3: Explicit path to steamcmd.exe
+    #[arg(long)]
+    steamcmd_path: Option<PathBuf>,
+
+    /// Stage 3: Steam login username for SteamCMD cached session (defaults to --steam-user)
+    #[arg(long)]
+    steam_login: Option<String>,
+
+    /// Stage 3: Launch SCS Workshop Uploader (mod_tools.exe)
+    #[arg(long)]
+    launch_scs_uploader: bool,
 
     /// Output results as formatted JSON instead of a CLI table
     #[arg(long)]
@@ -97,58 +122,63 @@ pub(crate) struct ReportRequest {
     pub local_repo: Option<PathBuf>,
 }
 
-pub(crate) async fn generate_report(client: &Client, req: ReportRequest) -> Result<CliReport> {
-    // 1. Fetch current live ETS2 version
-    let game_version = fetch_latest_ets2_version(client)
-        .await
-        .context("Failed to fetch latest ETS2 game version")?;
-
-    // 2. Resolve Workshop item IDs (explicit --ids, or discover via Steam profile with fallback)
-    let (item_ids, steam_user_label) = match req.ids {
-        Some(ids) => {
-            let cleaned: Vec<String> = ids
+pub(crate) async fn fetch_workshop_mods(
+    client: &Client,
+    steam_user: &str,
+    ids: Option<Vec<String>>,
+) -> Result<(Vec<WorkshopMod>, Option<String>)> {
+    let (item_ids, steam_user_label) = match ids {
+        Some(list) => {
+            let cleaned: Vec<String> = list
                 .into_iter()
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
                 .collect();
             if cleaned.is_empty() {
-                (default_ids(), Some(req.steam_user.clone()))
+                (default_ids(), Some(steam_user.to_string()))
             } else {
                 (cleaned, None)
             }
         }
-        None => match discover_user_workshop_ids(client, &req.steam_user, ETS2_APP_ID).await {
-            Ok(ids) if !ids.is_empty() => (ids, Some(req.steam_user.clone())),
+        None => match discover_user_workshop_ids(client, steam_user, ETS2_APP_ID).await {
+            Ok(found) if !found.is_empty() => (found, Some(steam_user.to_string())),
             Ok(_) => {
                 eprintln!(
                     "Warning: No ETS2 Workshop items discovered for '{}'; falling back to default 6 mod IDs.",
-                    req.steam_user
+                    steam_user
                 );
-                (default_ids(), Some(req.steam_user.clone()))
+                (default_ids(), Some(steam_user.to_string()))
             }
             Err(err) => {
                 eprintln!(
                     "Warning: Workshop discovery failed for '{}' ({err}); falling back to default 6 mod IDs.",
-                    req.steam_user
+                    steam_user
                 );
-                (default_ids(), Some(req.steam_user.clone()))
+                (default_ids(), Some(steam_user.to_string()))
             }
         },
     };
 
-    // 3. Fetch Workshop mod details
     let workshop_mods = fetch_workshop_mod_details(client, &item_ids)
         .await
         .context("Failed to fetch Steam Workshop mod details")?;
+    Ok((workshop_mods, steam_user_label))
+}
 
-    // 4. Optionally scan local mod repository
+pub(crate) async fn generate_report(client: &Client, req: ReportRequest) -> Result<CliReport> {
+    let game_version = fetch_latest_ets2_version(client)
+        .await
+        .context("Failed to fetch latest ETS2 game version")?;
+
+    let (workshop_mods, steam_user_label) =
+        fetch_workshop_mods(client, &req.steam_user, req.ids).await?;
+
     let local_mod_list = match req.local_repo {
         Some(ref path) => scan_local_repo(path)
             .with_context(|| format!("Failed to scan local repo at {}", path.display()))?,
         None => Vec::new(),
     };
 
-    // 5. Compare each mod against the current ETS2 version
     let comparisons = workshop_mods
         .into_iter()
         .map(|wmod| {
@@ -189,6 +219,8 @@ async fn main() -> Result<()> {
         cli.extractor_dir.clone(),
         resolved_local_repo.as_deref(),
     );
+    let resolved_scs_uploader = detect_scs_uploader_path(None);
+    let resolved_steamcmd = detect_steamcmd_path(cli.steamcmd_path.as_deref());
 
     if cli.ui {
         let default_ids_list = cli
@@ -206,8 +238,87 @@ async fn main() -> Result<()> {
             default_ids: default_ids_list,
             default_game_dir,
             default_extractor_dir: resolved_extractor_dir,
+            default_scs_uploader_path: resolved_scs_uploader,
+            default_steamcmd_path: resolved_steamcmd,
         };
         return run_server(state, cli.port, cli.open).await;
+    }
+
+    // Stage 3: Launch SCS Workshop Uploader
+    if cli.launch_scs_uploader {
+        let Some(scs_path) = resolved_scs_uploader else {
+            bail!("SCS Workshop Uploader (mod_tools.exe) not found in default Steam location.");
+        };
+        launch_scs_uploader(&scs_path)?;
+        if cli.json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&models::LaunchScsResponse {
+                    launched: true,
+                    path: scs_path.display().to_string(),
+                })?
+            );
+        } else {
+            println!("Launched SCS Workshop Uploader: {}", scs_path.display());
+        }
+        return Ok(());
+    }
+
+    // Stage 3: Steam Workshop Upload (preview/dry-run or SteamCMD)
+    if cli.upload {
+        let Some(local_repo) = resolved_local_repo else {
+            bail!("--local-repo is required for --upload");
+        };
+        let game_version = fetch_latest_ets2_version(&client)
+            .await
+            .context("Failed to fetch latest ETS2 game version")?;
+        let (workshop_mods, _) =
+            fetch_workshop_mods(&client, &cli.steam_user, cli.ids.clone()).await?;
+        let preview = prepare_upload_plan(
+            &workshop_mods,
+            &local_repo,
+            &cli.steam_user,
+            &game_version.raw,
+            cli.changenote.as_deref(),
+            cli.mods.as_deref(),
+            cli.steamcmd_path.as_deref(),
+            resolved_scs_uploader.as_deref(),
+        )?;
+
+        if cli.dry_run {
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&preview)?);
+            } else {
+                print!("{}", render_upload_preview_cli(&preview));
+            }
+            return Ok(());
+        }
+
+        let steam_login = cli
+            .steam_login
+            .as_deref()
+            .unwrap_or(&cli.steam_user);
+        let result = run_steamcmd_uploads(
+            &preview,
+            steam_login,
+            cli.steamcmd_path.as_deref(),
+            false,
+        )?;
+        if cli.json {
+            println!("{}", serde_json::to_string_pretty(&result)?);
+        } else {
+            println!(
+                "SteamCMD Upload complete | target={} | succeeded={} | failed={}",
+                result.target_version, result.succeeded_count, result.failed_count
+            );
+            for o in &result.outcomes {
+                println!(
+                    "  - {} ({}): {:?} - {}",
+                    o.folder_name, o.published_file_id, o.status, o.message
+                );
+            }
+        }
+        return Ok(());
     }
 
     // Stage 2 CLI operations: --extract, --diff, --update

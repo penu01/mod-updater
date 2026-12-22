@@ -1792,6 +1792,105 @@ tr:hover .action-btn,
 }
 
 /* ==========================================================================
+   Stage 3: Steam Workshop Upload Drawer
+   ========================================================================== */
+
+.tool-status-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.tool-status-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+}
+
+.tool-status-item:first-child {
+  border-right: 1px solid var(--border-subtle);
+  padding-left: 0;
+}
+
+.tool-status-item:last-child {
+  padding-right: 0;
+}
+
+.tool-status-name {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.upload-inputs-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.upload-inputs-grid .full-span {
+  grid-column: 1 / -1;
+}
+
+.copy-changenote-btn {
+  right: 6px;
+}
+
+.upload-mod-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+.upload-code-block {
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.upload-preview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.status-badge.status-failed {
+  color: var(--status-danger);
+  background: var(--status-danger-bg);
+  border: 1px solid var(--status-danger-border);
+}
+
+@media (max-width: 640px) {
+  .tool-status-strip,
+  .upload-inputs-grid {
+    grid-template-columns: 1fr;
+  }
+  .tool-status-item:first-child {
+    border-right: none;
+    border-bottom: 1px solid var(--border-subtle);
+    padding-right: 0;
+  }
+  .tool-status-item:last-child {
+    padding-left: 0;
+  }
+}
+
+/* ==========================================================================
    Footer & Toast
    ========================================================================== */
 
