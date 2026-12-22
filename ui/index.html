@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ETS2 Atölye Mod Updater</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Compact Instrument Header & Inline Control Strip -->
+    <header class="top-header">
+      <div class="header-main">
+        <div class="brand-group">
+          <svg class="brand-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M1 3h15v13H1z" />
+            <path d="M16 8h4l3 3v5h-7V8z" />
+            <circle cx="5.5" cy="18.5" r="2.5" />
+            <circle cx="18.5" cy="18.5" r="2.5" />
+          </svg>
+          <h1>ETS2 Atölye Mod Updater</h1>
+        </div>
+
+        <div class="game-version-pill" id="gameVersionPill" title="Güncel ETS2 sürüm bilgisi yükleniyor...">
+          <span class="status-dot" id="versionStatusDot" aria-hidden="true"></span>
+          <span class="version-pill-main" id="gameVersionShort">ETS2 —</span>
+          <span class="version-pill-sep" aria-hidden="true">·</span>
+          <span class="version-pill-sub" id="gameVersionMeta">Sürüm sorgulanıyor...</span>
+        </div>
+      </div>
+
+      <form class="control-bar" id="controlForm" autocomplete="off">
+        <div class="control-field control-field-user">
+          <label for="steamUserInput">Steam Kullanıcı</label>
+          <input
+            type="text"
+            id="steamUserInput"
+            name="steam_user"
+            placeholder="penu01 veya SteamID64"
+            spellcheck="false"
+          />
+        </div>
+
+        <div class="control-field control-field-repo">
+          <label for="localRepoInput">Yerel Repo Yolu <span class="label-optional">(opsiyonel)</span></label>
+          <div class="input-with-actions">
+            <input
+              type="text"
+              id="localRepoInput"
+              name="local_repo"
+              placeholder="C:\Users\...\ETS2-ATS-XP-Mods"
+              spellcheck="false"
+            />
+            <button
+              type="button"
+              class="input-helper-btn hidden"
+              id="defaultRepoBtn"
+              title="Varsayılan yerel repo yolunu geri yükle"
+            >
+              Varsayılan
+            </button>
+            <button
+              type="button"
+              class="input-clear-btn hidden"
+              id="clearRepoBtn"
+              title="Yerel repo yolunu temizle"
+              aria-label="Yerel repo yolunu temizle"
+            >
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="control-actions">
+          <button type="submit" class="btn btn-primary" id="refreshBtn" title="Yenile (R)">
+            <span class="btn-spinner" aria-hidden="true"></span>
+            <svg class="btn-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="23 4 23 10 17 10" />
+              <polyline points="1 20 1 14 7 14" />
+              <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
+            </svg>
+            <span class="btn-label">Kontrol Et</span>
+            <kbd class="btn-kbd" aria-hidden="true">R</kbd>
+          </button>
+        </div>
+      </form>
+    </header>
+
+    <main class="main-content">
+      <!-- Error Banner -->
+      <section class="error-banner hidden" id="errorBanner" role="alert">
+        <span class="error-dot" aria-hidden="true"></span>
+        <div class="error-banner-body">
+          <strong class="error-banner-title">Veri alınırken bir hata oluştu</strong>
+          <p class="error-banner-message" id="errorMessage"></p>
+        </div>
+        <button type="button" class="btn btn-danger-outline btn-sm" id="retryBtn">Tekrar Dene</button>
+      </section>
+
+      <!-- Hairline-Separated Summary & Filter Strip -->
+      <section class="summary-strip" aria-label="Mod Durum Özeti ve Filtresi">
+        <button type="button" class="summary-segment segment-all is-active" data-filter="all" aria-pressed="true">
+          <span class="summary-label">Toplam Mod</span>
+          <span class="summary-value-row">
+            <span class="summary-value" id="kpiTotal">—</span>
+            <span class="summary-tag" id="kpiTotalSub"></span>
+          </span>
+        </button>
+
+        <button type="button" class="summary-segment segment-up-to-date" data-filter="up_to_date" aria-pressed="false">
+          <span class="summary-label">
+            <span class="seg-dot dot-ok" aria-hidden="true"></span>
+            Güncel
+          </span>
+          <span class="summary-value-row">
+            <span class="summary-value" id="kpiUpToDate">—</span>
+          </span>
+        </button>
+
+        <button type="button" class="summary-segment segment-outdated" data-filter="outdated" aria-pressed="false">
+          <span class="summary-label">
+            <span class="seg-dot dot-outdated" aria-hidden="true"></span>
+            Güncelleme Gerekli
+          </span>
+          <span class="summary-value-row">
+            <span class="summary-value" id="kpiOutdated">—</span>
+          </span>
+        </button>
+
+        <button type="button" class="summary-segment segment-unknown" data-filter="unknown" aria-pressed="false">
+          <span class="summary-label">
+            <span class="seg-dot dot-unknown" aria-hidden="true"></span>
+            Bilinmiyor
+          </span>
+          <span class="summary-value-row">
+            <span class="summary-value" id="kpiUnknown">—</span>
+          </span>
+        </button>
+      </section>
+
+      <!-- Streamlined Toolbar -->
+      <section class="toolbar" aria-label="Arama ve Görünüm">
+        <div class="search-box">
+          <svg class="search-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="8" />
+            <line x1="21" y1="21" x2="16.65" y2="16.65" />
+          </svg>
+          <input
+            type="search"
+            id="searchInput"
+            placeholder="Mod adı, ID veya klasör ara..."
+            aria-label="Mod adı, Workshop ID veya klasör ara"
+          />
+          <kbd class="search-kbd" id="searchKbd" aria-hidden="true">/</kbd>
+          <button type="button" class="search-clear-btn hidden" id="clearSearchBtn" aria-label="Aramayı temizle">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="toolbar-right">
+          <span class="result-counter" id="resultCounter"></span>
+
+          <div class="view-toggle" role="group" aria-label="Görünüm Modu">
+            <button type="button" class="view-btn is-active" id="viewTableBtn" data-view="table" title="Tablo Görünümü" aria-pressed="true">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                <line x1="3" y1="6" x2="21" y2="6" />
+                <line x1="3" y1="12" x2="21" y2="12" />
+                <line x1="3" y1="18" x2="21" y2="18" />
+              </svg>
+              <span>Tablo</span>
+            </button>
+            <button type="button" class="view-btn" id="viewCardsBtn" data-view="cards" title="Kart Görünümü" aria-pressed="false">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <rect x="3" y="3" width="7" height="7" rx="1" />
+                <rect x="14" y="3" width="7" height="7" rx="1" />
+                <rect x="3" y="14" width="7" height="7" rx="1" />
+                <rect x="14" y="14" width="7" height="7" rx="1" />
+              </svg>
+              <span>Kart</span>
+            </button>
+          </div>
+
+          <button type="button" class="btn btn-secondary" id="downloadJsonBtn" disabled>
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            <span>JSON İndir</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Main Mod List Container -->
+      <section class="content-area" id="contentArea" aria-live="polite">
+        <!-- Populated dynamically: skeleton, table, cards, or empty state -->
+      </section>
+    </main>
+
+    <footer class="app-footer">
+      <div class="footer-left">
+        <span class="footer-dot" aria-hidden="true"></span>
+        <span>Yerel HTTP Sunucusu · Kısayollar: <kbd>/</kbd> Ara · <kbd>R</kbd> Yenile · <kbd>Esc</kbd> Kapat</span>
+      </div>
+      <div class="footer-right" id="lastSyncInfo">Son kontrol: —</div>
+    </footer>
+  </div>
+
+  <!-- Slide-over Detail Drawer -->
+  <div class="drawer-backdrop hidden" id="drawerBackdrop" aria-hidden="true"></div>
+  <aside
+    class="detail-drawer hidden"
+    id="detailDrawer"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="drawerTitle"
+  >
+    <div class="drawer-header">
+      <div class="drawer-header-top">
+        <h2 class="drawer-title" id="drawerTitle"></h2>
+        <button type="button" class="drawer-close-btn" id="drawerCloseBtn" aria-label="Detay panelini kapat" title="Kapat (Esc)">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+      <div class="drawer-header-meta" id="drawerHeaderMeta"></div>
+    </div>
+
+    <div class="drawer-body" id="drawerBody"></div>
+
+    <div class="drawer-footer">
+      <button type="button" class="btn btn-secondary btn-sm" id="drawerCopyIdBtn">
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+        </svg>
+        <span>ID Kopyala</span>
+      </button>
+      <a class="btn btn-primary btn-sm" id="drawerWorkshopLink" href="#" target="_blank" rel="noopener noreferrer">
+        <span>Steam Atölye</span>
+        <span aria-hidden="true">↗</span>
+      </a>
+    </div>
+  </aside>
+
+  <!-- Toast Stack -->
+  <div class="toast-container" id="toastContainer" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
