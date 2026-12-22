@@ -5,23 +5,39 @@
 
   const STATUS_META = {
     up_to_date: {
-      label: "Güncel",
+      label: "Up to Date",
       className: "status-up_to_date",
       flowClass: "is-up-to-date",
       cardClass: "card-up_to_date",
     },
     outdated: {
-      label: "Güncelleme Gerekli",
+      label: "Outdated",
       className: "status-outdated",
       flowClass: "is-outdated",
       cardClass: "card-outdated",
     },
     unknown: {
-      label: "Bilinmiyor",
+      label: "Unknown",
       className: "status-unknown",
       flowClass: "is-unknown",
       cardClass: "card-unknown",
     },
+  };
+
+  const XP_KEY_DESCRIPTIONS = {
+    free_roam_report_limit: "Free-roam XP reporting distance limit in km (1000 across all mods)",
+    exp_cargo_delivery: "Base XP per km for cargo deliveries",
+    exp_free_roam: "XP per km while driving without a trailer",
+    exp_road_discovery: "XP per km for discovering new roads",
+    exp_park_bonus: "Single-trailer manual easy parking bonus (capped at 10X on 100X/1000X)",
+    exp_park_bonus_medium: "Single-trailer manual medium parking bonus (capped at 10X on 100X/1000X)",
+    exp_park_bonus_hard: "Single-trailer manual hard parking bonus (capped at 10X on 100X/1000X)",
+    exp_park_double_bonus: "Double-trailer manual easy parking bonus (capped at 10X on 100X/1000X)",
+    exp_park_double_bonus_medium: "Double-trailer manual medium parking bonus (capped at 10X on 100X/1000X)",
+    exp_park_double_bonus_hard: "Double-trailer manual hard parking bonus (capped at 10X on 100X/1000X)",
+    exp_park_load_bonus: "Manual parking bonus during cargo loading (capped at 10X on 100X/1000X)",
+    exp_damaged_cargo: "Fixed XP penalty per 1% cargo damage (divided by multiplier, 10X cap)",
+    exp_damaged_cargo_factor: "Percentage XP penalty per 1% cargo damage (divided by multiplier)",
   };
 
   const state = {
@@ -32,9 +48,15 @@
     searchQuery: "",
     viewMode: loadSavedViewMode(),
     defaultLocalRepo: "",
+    defaultGameDir: "",
+    defaultExtractorDir: "",
     configIds: [],
     initialSteamUser: "penu01",
     activeDrawerModId: null,
+    updateDrawerOpen: false,
+    updatePreview: null,
+    selectedModFolders: new Set(),
+    updateBusy: false,
     lastFocusedElement: null,
   };
 
@@ -68,6 +90,7 @@
     clearSearchBtn: document.getElementById("clearSearchBtn"),
     resultCounter: document.getElementById("resultCounter"),
     viewButtons: Array.from(document.querySelectorAll(".view-btn")),
+    openUpdatePanelBtn: document.getElementById("openUpdatePanelBtn"),
     downloadJsonBtn: document.getElementById("downloadJsonBtn"),
 
     contentArea: document.getElementById("contentArea"),
@@ -81,6 +104,30 @@
     drawerBody: document.getElementById("drawerBody"),
     drawerCopyIdBtn: document.getElementById("drawerCopyIdBtn"),
     drawerWorkshopLink: document.getElementById("drawerWorkshopLink"),
+
+    updateDrawerBackdrop: document.getElementById("updateDrawerBackdrop"),
+    updateDrawer: document.getElementById("updateDrawer"),
+    updateDrawerCloseBtn: document.getElementById("updateDrawerCloseBtn"),
+    updateTargetTag: document.getElementById("updateTargetTag"),
+    updateErrorBanner: document.getElementById("updateErrorBanner"),
+    updateErrorMessage: document.getElementById("updateErrorMessage"),
+    gameDirInput: document.getElementById("gameDirInput"),
+    extractorDirInput: document.getElementById("extractorDirInput"),
+    extractBtn: document.getElementById("extractBtn"),
+    extractResultBox: document.getElementById("extractResultBox"),
+    diffBtn: document.getElementById("diffBtn"),
+    diffContainer: document.getElementById("diffContainer"),
+    applyResultSection: document.getElementById("applyResultSection"),
+    applyResultTitle: document.getElementById("applyResultTitle"),
+    applyResultBox: document.getElementById("applyResultBox"),
+    selectedModsCounter: document.getElementById("selectedModsCounter"),
+    updateFooterActions: document.getElementById("updateFooterActions"),
+    dryRunBtn: document.getElementById("dryRunBtn"),
+    applyUpdateBtn: document.getElementById("applyUpdateBtn"),
+    updateConfirmBar: document.getElementById("updateConfirmBar"),
+    updateConfirmText: document.getElementById("updateConfirmText"),
+    cancelApplyBtn: document.getElementById("cancelApplyBtn"),
+    confirmApplyBtn: document.getElementById("confirmApplyBtn"),
 
     toastContainer: document.getElementById("toastContainer"),
   };
@@ -197,14 +244,61 @@
       if (state.activeDrawerModId) {
         copyText(
           state.activeDrawerModId,
-          `Workshop ID kopyalandı: ${state.activeDrawerModId}`
+          `Copied Workshop ID: ${state.activeDrawerModId}`
         );
+      }
+    });
+
+    // Stage 2 Update Panel
+    el.openUpdatePanelBtn.addEventListener("click", () => openUpdateDrawer(el.openUpdatePanelBtn));
+    el.updateDrawerCloseBtn.addEventListener("click", closeUpdateDrawer);
+    el.updateDrawerBackdrop.addEventListener("click", closeUpdateDrawer);
+    el.extractBtn.addEventListener("click", runExtract);
+    el.diffBtn.addEventListener("click", runDiff);
+    el.dryRunBtn.addEventListener("click", () => runApplyUpdates(true));
+    el.applyUpdateBtn.addEventListener("click", showApplyConfirmation);
+    el.cancelApplyBtn.addEventListener("click", hideApplyConfirmation);
+    el.confirmApplyBtn.addEventListener("click", () => runApplyUpdates(false));
+
+    el.diffContainer.addEventListener("change", (event) => {
+      const cb = event.target.closest("input[data-diff-folder]");
+      if (!cb) return;
+      const folder = cb.dataset.diffFolder;
+      if (cb.checked) {
+        state.selectedModFolders.add(folder);
+      } else {
+        state.selectedModFolders.delete(folder);
+      }
+      hideApplyConfirmation();
+      updateSelectedModsUI();
+    });
+
+    el.diffContainer.addEventListener("click", (event) => {
+      const selectAllBtn = event.target.closest("[data-diff-select-all]");
+      if (selectAllBtn && state.updatePreview) {
+        state.updatePreview.mods.forEach((m) => state.selectedModFolders.add(m.folder_name));
+        syncDiffCheckboxes();
+        hideApplyConfirmation();
+        updateSelectedModsUI();
+        return;
+      }
+      const clearAllBtn = event.target.closest("[data-diff-clear-all]");
+      if (clearAllBtn) {
+        state.selectedModFolders.clear();
+        syncDiffCheckboxes();
+        hideApplyConfirmation();
+        updateSelectedModsUI();
       }
     });
 
     // Global Keyboard Shortcuts: Esc, "/", "r"
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
+        if (state.updateDrawerOpen) {
+          event.preventDefault();
+          closeUpdateDrawer();
+          return;
+        }
         if (state.activeDrawerModId !== null) {
           event.preventDefault();
           closeDrawer();
@@ -250,7 +344,7 @@
         event.stopPropagation();
         copyText(
           copyBtn.dataset.copyId,
-          `Workshop ID kopyalandı: ${copyBtn.dataset.copyId}`
+          `Copied Workshop ID: ${copyBtn.dataset.copyId}`
         );
         return;
       }
@@ -291,7 +385,7 @@
         event.stopPropagation();
         copyText(
           copyBtn.dataset.copyId,
-          `Workshop ID kopyalandı: ${copyBtn.dataset.copyId}`
+          `Copied Workshop ID: ${copyBtn.dataset.copyId}`
         );
       }
     });
@@ -319,6 +413,19 @@
       ) {
         state.defaultLocalRepo = config.local_repo.trim();
         el.localRepoInput.value = state.defaultLocalRepo;
+      }
+
+      if (typeof config.game_dir === "string" && config.game_dir.trim().length > 0) {
+        state.defaultGameDir = config.game_dir.trim();
+        el.gameDirInput.value = state.defaultGameDir;
+      }
+
+      if (
+        typeof config.extractor_dir === "string" &&
+        config.extractor_dir.trim().length > 0
+      ) {
+        state.defaultExtractorDir = config.extractor_dir.trim();
+        el.extractorDirInput.value = state.defaultExtractorDir;
       }
 
       if (Array.isArray(config.ids)) {
@@ -366,19 +473,20 @@
       if (!response.ok) {
         const message =
           (payload && typeof payload.error === "string" && payload.error) ||
-          `Sunucu hatası (HTTP ${response.status})`;
+          `Server error (HTTP ${response.status})`;
         throw new Error(message);
       }
 
       state.report = payload;
       renderAll();
 
-      const nowStr = new Date().toLocaleTimeString("tr-TR", {
+      const nowStr = new Date().toLocaleTimeString("en-US", {
         hour: "2-digit",
         minute: "2-digit",
         second: "2-digit",
+        hour12: false,
       });
-      el.lastSyncInfo.textContent = `Son kontrol: ${nowStr}`;
+      el.lastSyncInfo.textContent = `Last check: ${nowStr}`;
 
       if (state.activeDrawerModId !== null) {
         openDrawerByModId(state.activeDrawerModId);
@@ -389,10 +497,10 @@
       el.versionStatusDot.className = "status-dot is-error";
       if (!state.report) {
         el.gameVersionShort.textContent = "ETS2 —";
-        el.gameVersionMeta.textContent = "Bağlantı başarısız";
+        el.gameVersionMeta.textContent = "Connection failed";
         el.contentArea.innerHTML = renderEmptyStateHtml(
-          "Veriler yüklenemedi",
-          "Yukarıdaki hata mesajını kontrol edip tekrar deneyebilirsiniz.",
+          "Unable to load data",
+          "Review the error message above and try again.",
           false
         );
       } else {
@@ -412,8 +520,8 @@
     el.refreshBtn.disabled = isLoading;
     el.refreshBtn.classList.toggle("is-loading", isLoading);
     el.refreshBtn.querySelector(".btn-label").textContent = isLoading
-      ? "Kontrol Ediliyor..."
-      : "Kontrol Et";
+      ? "Checking..."
+      : "Check Now";
 
     if (isLoading) {
       el.versionStatusDot.className = "status-dot is-loading";
@@ -495,8 +603,12 @@
 
     const fetchedAtText = gv.fetched_at ? formatDateTime(gv.fetched_at) : "";
     el.gameVersionPill.title = fetchedAtText
-      ? `ETS2 ${gv.raw} (${gv.source}) · Alınma: ${fetchedAtText}`
+      ? `ETS2 ${gv.raw} (${gv.source}) · Fetched: ${fetchedAtText}`
       : `ETS2 ${gv.raw} (${gv.source})`;
+
+    if (el.updateTargetTag) {
+      el.updateTargetTag.textContent = `Target: ${gv.raw || shortVer}`;
+    }
   }
 
   function renderKpis(report) {
@@ -512,7 +624,7 @@
     el.kpiOutdated.textContent = String(summary.outdated);
     el.kpiUnknown.textContent = String(summary.unknown);
 
-    el.kpiTotalSub.textContent = report.steam_user || "ID listesi";
+    el.kpiTotalSub.textContent = report.steam_user || "ID list";
   }
 
   function getFilteredMods() {
@@ -553,13 +665,13 @@
 
     el.resultCounter.textContent =
       filtered.length === allMods.length
-        ? `${allMods.length} mod`
-        : `${filtered.length} / ${allMods.length} mod`;
+        ? `${allMods.length} ${allMods.length === 1 ? "mod" : "mods"}`
+        : `${filtered.length} / ${allMods.length} mods`;
 
     if (allMods.length === 0) {
       el.contentArea.innerHTML = renderEmptyStateHtml(
-        "Mod bulunamadı",
-        "Bu Steam profili veya ID listesi için ETS2 Atölye modu dönmedi.",
+        "No mods found",
+        "No ETS2 Workshop items were returned for this Steam profile or ID list.",
         false
       );
       return;
@@ -567,8 +679,8 @@
 
     if (filtered.length === 0) {
       el.contentArea.innerHTML = renderEmptyStateHtml(
-        "Eşleşen mod yok",
-        "Arama teriminiz veya seçili durum filtresiyle eşleşen bir mod bulunamadı.",
+        "No matching mods",
+        "No mods match your current search query or status filter.",
         true
       );
       return;
@@ -592,11 +704,21 @@
         const targetLabel = formatShortGameVersion(gv);
         const updated = formatUnixTime(wm.time_updated);
 
+        const localInfo = getLocalVersionInfo(lm, gv, item.status);
+        const localVerHtml = localInfo.version
+          ? `<span class="local-ver-sub ${localInfo.isReady ? "is-ready" : ""}">${escapeHtml(
+              localInfo.isReady ? `Local ${localInfo.version} · Ready` : `Local ${localInfo.version}`
+            )}</span>`
+          : "";
+
         const localHtml = lm
-          ? `<span class="local-badge is-matched" title="${escapeHtml(lm.path || lm.folder_name)}">
-               ${iconFolder()}
-               <span>${escapeHtml(lm.folder_name)}</span>
-             </span>`
+          ? `<div class="local-cell" title="${escapeHtml(lm.path || lm.folder_name)}">
+               <span class="local-badge is-matched">
+                 ${iconFolder()}
+                 <span>${escapeHtml(lm.folder_name)}</span>
+               </span>
+               ${localVerHtml}
+             </div>`
           : `<span class="local-badge is-none">—</span>`;
 
         const modVerHtml = wm.mod_version
@@ -607,7 +729,7 @@
           <tr tabindex="0" data-mod-id="${escapeHtml(wm.published_file_id)}">
             <td>
               <div class="mod-title-cell">
-                <span class="mod-title-text">${escapeHtml(wm.title || "İsimsiz Mod")}</span>
+                <span class="mod-title-text">${escapeHtml(wm.title || "Untitled Mod")}</span>
                 ${modVerHtml}
               </div>
             </td>
@@ -616,14 +738,14 @@
                 type="button"
                 class="id-pill"
                 data-copy-id="${escapeHtml(wm.published_file_id)}"
-                title="Workshop ID'yi kopyala"
+                title="Copy Workshop ID"
               >
                 <span>${escapeHtml(wm.published_file_id)}</span>
                 ${iconCopy()}
               </button>
             </td>
             <td>
-              <span class="version-flow ${statusInfo.flowClass}" title="Desteklenen Sürüm → Güncel ETS2 Sürümü">
+              <span class="version-flow ${statusInfo.flowClass}" title="Supported Version → Current ETS2 Version">
                 <span class="vf-supported">${escapeHtml(supportedLabel)}</span>
                 <span class="vf-arrow" aria-hidden="true">→</span>
                 <span class="vf-target">${escapeHtml(targetLabel)}</span>
@@ -641,13 +763,13 @@
             </td>
             <td>
               <div class="row-actions">
-                <button type="button" class="action-btn" data-mod-id="${escapeHtml(wm.published_file_id)}">Detay</button>
+                <button type="button" class="action-btn" data-mod-id="${escapeHtml(wm.published_file_id)}">Details</button>
                 <a
                   class="action-btn"
                   href="${escapeHtml(safeWorkshopUrl(wm))}"
                   target="_blank"
                   rel="noopener noreferrer"
-                >Atölye ↗</a>
+                >Workshop ↗</a>
               </div>
             </td>
           </tr>
@@ -660,13 +782,13 @@
         <table class="mod-table">
           <thead>
             <tr>
-              <th>Mod Adı</th>
+              <th>Mod Name</th>
               <th>Workshop ID</th>
-              <th>Sürüm</th>
-              <th>Yerel Repo</th>
-              <th>Son Güncelleme</th>
-              <th>Durum</th>
-              <th>İşlemler</th>
+              <th>Version</th>
+              <th>Local Repo</th>
+              <th>Last Updated</th>
+              <th>Status</th>
+              <th>Actions</th>
             </tr>
           </thead>
           <tbody>${rows}</tbody>
@@ -686,10 +808,17 @@
         const targetLabel = formatShortGameVersion(gv);
         const updated = formatUnixTime(wm.time_updated);
 
+        const localInfo = getLocalVersionInfo(lm, gv, item.status);
+        const cardLocalVerHtml = localInfo.version
+          ? `<span class="local-ver-sub ${localInfo.isReady ? "is-ready" : ""}">${escapeHtml(
+              localInfo.isReady ? `Local ${localInfo.version} · Ready` : `Local ${localInfo.version}`
+            )}</span>`
+          : "";
+
         return `
           <article class="mod-card ${statusInfo.cardClass}" tabindex="0" data-mod-id="${escapeHtml(wm.published_file_id)}">
             <div class="card-top">
-              <h3 class="card-title">${escapeHtml(wm.title || "İsimsiz Mod")}</h3>
+              <h3 class="card-title">${escapeHtml(wm.title || "Untitled Mod")}</h3>
               <span class="status-badge ${statusInfo.className}">${escapeHtml(statusInfo.label)}</span>
             </div>
 
@@ -698,7 +827,7 @@
                 type="button"
                 class="id-pill"
                 data-copy-id="${escapeHtml(wm.published_file_id)}"
-                title="Workshop ID'yi kopyala"
+                title="Copy Workshop ID"
               >
                 <span>${escapeHtml(wm.published_file_id)}</span>
                 ${iconCopy()}
@@ -713,13 +842,14 @@
 
             <div class="card-kv-row">
               <div class="card-detail-item">
-                <span class="card-detail-label">Yerel Repo</span>
-                <span class="card-detail-value" title="${escapeHtml(lm ? lm.path || lm.folder_name : "Eşleşme yok")}">
+                <span class="card-detail-label">Local Repo</span>
+                <span class="card-detail-value" title="${escapeHtml(lm ? lm.path || lm.folder_name : "No match")}">
                   ${lm ? escapeHtml(lm.folder_name) : "—"}
                 </span>
+                ${cardLocalVerHtml}
               </div>
               <div class="card-detail-item">
-                <span class="card-detail-label">Son Güncelleme</span>
+                <span class="card-detail-label">Last Updated</span>
                 <span class="card-detail-value" title="${escapeHtml(updated.date)}">
                   ${escapeHtml(updated.relative || updated.date)}
                 </span>
@@ -729,13 +859,13 @@
             <div class="card-footer">
               <span class="date-main">${escapeHtml(updated.date)}</span>
               <div class="row-actions">
-                <button type="button" class="action-btn" data-mod-id="${escapeHtml(wm.published_file_id)}">Detay</button>
+                <button type="button" class="action-btn" data-mod-id="${escapeHtml(wm.published_file_id)}">Details</button>
                 <a
                   class="action-btn"
                   href="${escapeHtml(safeWorkshopUrl(wm))}"
                   target="_blank"
                   rel="noopener noreferrer"
-                >Atölye ↗</a>
+                >Workshop ↗</a>
               </div>
             </div>
           </article>
@@ -793,13 +923,13 @@
         <table class="mod-table">
           <thead>
             <tr>
-              <th>Mod Adı</th>
+              <th>Mod Name</th>
               <th>Workshop ID</th>
-              <th>Sürüm</th>
-              <th>Yerel Repo</th>
-              <th>Son Güncelleme</th>
-              <th>Durum</th>
-              <th>İşlemler</th>
+              <th>Version</th>
+              <th>Local Repo</th>
+              <th>Last Updated</th>
+              <th>Status</th>
+              <th>Actions</th>
             </tr>
           </thead>
           <tbody>${rowSkeletons}</tbody>
@@ -815,7 +945,7 @@
         <p>${escapeHtml(description)}</p>
         ${
           showResetBtn
-            ? `<button type="button" class="btn btn-secondary btn-sm" data-reset-filters="true">Filtreleri Temizle</button>`
+            ? `<button type="button" class="btn btn-secondary btn-sm" data-reset-filters="true">Clear Filters</button>`
             : ""
         }
       </div>
@@ -853,7 +983,7 @@
     const targetLabel = formatShortGameVersion(gv);
     const updated = formatUnixTime(wm.time_updated);
 
-    el.drawerTitle.textContent = wm.title || "İsimsiz Mod";
+    el.drawerTitle.textContent = wm.title || "Untitled Mod";
     el.drawerWorkshopLink.href = safeWorkshopUrl(wm);
 
     el.drawerHeaderMeta.innerHTML = `
@@ -862,7 +992,7 @@
         type="button"
         class="id-pill"
         data-copy-id="${escapeHtml(wm.published_file_id)}"
-        title="Workshop ID'yi kopyala"
+        title="Copy Workshop ID"
       >
         <span>${escapeHtml(wm.published_file_id)}</span>
         ${iconCopy()}
@@ -877,93 +1007,93 @@
     const allSupported =
       Array.isArray(wm.supported_versions) && wm.supported_versions.length > 0
         ? wm.supported_versions.join(", ")
-        : "Belirtilmemiş";
+        : "Not specified";
 
     const tagsHtml =
       Array.isArray(wm.tags) && wm.tags.length > 0
         ? `<div class="tag-list">${wm.tags
             .map((tag) => `<span class="tag-pill">${escapeHtml(tag)}</span>`)
             .join("")}</div>`
-        : `<p class="drawer-muted-note">Etiket bulunmuyor.</p>`;
+        : `<p class="drawer-muted-note">No tags.</p>`;
 
     const localSectionHtml = lm
       ? `
         <dl class="drawer-dl">
           <div class="drawer-dl-item">
-            <dt>Klasör Adı</dt>
+            <dt>Folder Name</dt>
             <dd class="drawer-kv-value">${escapeHtml(lm.folder_name)}</dd>
           </div>
           <div class="drawer-dl-item">
-            <dt>Yerel Mod Sürümü</dt>
-            <dd class="drawer-kv-value">${escapeHtml(lm.mod_version || "Belirtilmemiş")}</dd>
+            <dt>Local Mod Version</dt>
+            <dd class="drawer-kv-value">${escapeHtml(lm.mod_version || "Not specified")}</dd>
           </div>
           <div class="drawer-dl-item">
-            <dt>Görünen / Paket Adı</dt>
+            <dt>Display / Package Name</dt>
             <dd class="drawer-kv-value">${escapeHtml(lm.display_name || lm.package_name || "—")}</dd>
           </div>
           <div class="drawer-dl-item">
-            <dt>Yerel Uyumlu Sürümler</dt>
+            <dt>Local Compatible Versions</dt>
             <dd class="drawer-kv-value">${escapeHtml(
               lm.compatible_versions && lm.compatible_versions.length > 0
                 ? lm.compatible_versions.join(", ")
-                : "Belirtilmemiş"
+                : "Not specified"
             )}</dd>
           </div>
           <div class="drawer-dl-item full-span">
-            <dt>Yerel Klasör Yolu</dt>
+            <dt>Local Folder Path</dt>
             <dd class="drawer-kv-value">${escapeHtml(lm.path || "—")}</dd>
           </div>
         </dl>
       `
-      : `<p class="drawer-muted-note">Yerel repo klasöründe eşleşen mod bulunamadı.</p>`;
+      : `<p class="drawer-muted-note">No matching mod folder found in the local repository.</p>`;
 
     const cleanDescription =
       wm.description && wm.description.trim().length > 0
         ? formatWorkshopDescription(wm.description)
-        : "Bu mod için Steam Atölye açıklaması bulunmuyor.";
+        : "No Steam Workshop description available for this mod.";
 
     el.drawerBody.innerHTML = `
       <section class="drawer-section">
-        <h3 class="drawer-section-title">Karşılaştırma Sonucu</h3>
+        <h3 class="drawer-section-title">Comparison Result</h3>
         <div class="drawer-reason-callout ${statusInfo.className}">
-          ${escapeHtml(item.reason || "Karşılaştırma açıklaması yok.")}
+          ${escapeHtml(item.reason || "No comparison details available.")}
         </div>
       </section>
 
       <section class="drawer-section">
-        <h3 class="drawer-section-title">Atölye Bilgileri</h3>
+        <h3 class="drawer-section-title">Workshop Metadata</h3>
         <dl class="drawer-dl">
           <div class="drawer-dl-item">
-            <dt>Desteklenen Sürümler</dt>
+            <dt>Supported Versions</dt>
             <dd class="drawer-kv-value">${escapeHtml(allSupported)}</dd>
           </div>
           <div class="drawer-dl-item">
-            <dt>Güncel ETS2 Sürümü</dt>
+            <dt>Current ETS2 Version</dt>
             <dd class="drawer-kv-value">${escapeHtml(gv.raw || targetLabel)} (${escapeHtml(gv.source || "API")})</dd>
           </div>
           <div class="drawer-dl-item">
-            <dt>Mod Sürümü</dt>
-            <dd class="drawer-kv-value">${escapeHtml(wm.mod_version || "Belirtilmemiş")}</dd>
+            <dt>Mod Version</dt>
+            <dd class="drawer-kv-value">${escapeHtml(wm.mod_version || "Not specified")}</dd>
           </div>
           <div class="drawer-dl-item">
-            <dt>Son Güncelleme</dt>
+            <dt>Last Updated</dt>
             <dd class="drawer-kv-value">${escapeHtml(updated.full)}${updated.relative ? ` (${escapeHtml(updated.relative)})` : ""}</dd>
           </div>
         </dl>
       </section>
 
       <section class="drawer-section">
-        <h3 class="drawer-section-title">Yerel Repo Eşleşmesi</h3>
+        <h3 class="drawer-section-title">Local Repository Match</h3>
         ${localSectionHtml}
       </section>
 
       <section class="drawer-section">
-        <h3 class="drawer-section-title">Etiketler</h3>
+        <h3 class="drawer-section-title">Tags</h3>
         ${tagsHtml}
       </section>
 
       <section class="drawer-section">
-        <h3 class="drawer-section-title">Steam Atölye Açıklaması</h3>
+        <h3 class="drawer-section-title">Steam Workshop Description</h3>
         <div class="drawer-description">${escapeHtml(cleanDescription)}</div>
       </section>
     `;
@@ -1002,6 +1132,575 @@
   }
 
   // =========================================================================
+  // Stage 2: Local Update & Diff Drawer
+  // =========================================================================
+
+  function openUpdateDrawer(triggerElement) {
+    if (state.activeDrawerModId !== null) {
+      closeDrawer();
+    }
+    state.lastFocusedElement = triggerElement || document.activeElement;
+    state.updateDrawerOpen = true;
+    hideUpdateError();
+    hideApplyConfirmation();
+
+    if (state.report && state.report.game_version) {
+      el.updateTargetTag.textContent = `Target: ${state.report.game_version.raw || formatShortGameVersion(state.report.game_version)}`;
+    }
+
+    el.updateDrawerBackdrop.classList.remove("hidden");
+    el.updateDrawer.classList.remove("hidden");
+    document.body.classList.add("drawer-open");
+
+    requestAnimationFrame(() => {
+      el.updateDrawerBackdrop.classList.add("is-open");
+      el.updateDrawer.classList.add("is-open");
+      el.updateDrawerCloseBtn.focus();
+    });
+  }
+
+  function closeUpdateDrawer() {
+    state.updateDrawerOpen = false;
+    hideApplyConfirmation();
+    el.updateDrawerBackdrop.classList.remove("is-open");
+    el.updateDrawer.classList.remove("is-open");
+    document.body.classList.remove("drawer-open");
+
+    const focusTarget = state.lastFocusedElement;
+    state.lastFocusedElement = null;
+
+    window.setTimeout(() => {
+      if (!state.updateDrawerOpen) {
+        el.updateDrawerBackdrop.classList.add("hidden");
+        el.updateDrawer.classList.add("hidden");
+        if (focusTarget && typeof focusTarget.focus === "function" && document.contains(focusTarget)) {
+          focusTarget.focus();
+        }
+      }
+    }, 200);
+  }
+
+  function showUpdateError(message) {
+    el.updateErrorMessage.textContent = message;
+    el.updateErrorBanner.classList.remove("hidden");
+  }
+
+  function hideUpdateError() {
+    el.updateErrorBanner.classList.add("hidden");
+    el.updateErrorMessage.textContent = "";
+  }
+
+  function setStage2Busy(isBusy, activeBtn) {
+    state.updateBusy = isBusy;
+    [el.extractBtn, el.diffBtn, el.dryRunBtn, el.applyUpdateBtn, el.confirmApplyBtn].forEach((btn) => {
+      btn.disabled = isBusy;
+      btn.classList.toggle("is-loading", isBusy && btn === activeBtn);
+    });
+    if (!isBusy) {
+      updateSelectedModsUI();
+    }
+  }
+
+  async function postJson(url, body) {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const msg =
+        (payload && typeof payload.error === "string" && payload.error) ||
+        `Server error (HTTP ${response.status})`;
+      throw new Error(msg);
+    }
+    return payload;
+  }
+
+  async function runExtract() {
+    if (state.updateBusy) return;
+    hideUpdateError();
+    setStage2Busy(true, el.extractBtn);
+
+    const labelEl = el.extractBtn.querySelector(".btn-label");
+    const startedAt = Date.now();
+    labelEl.textContent = "Extracting... (0s)";
+    const timerId = window.setInterval(() => {
+      const elapsedSec = Math.floor((Date.now() - startedAt) / 1000);
+      labelEl.textContent = `Extracting... (${elapsedSec}s)`;
+    }, 1000);
+
+    const payload = {};
+    const gameDir = el.gameDirInput.value.trim();
+    const extractorDir = el.extractorDirInput.value.trim();
+    const localRepo = el.localRepoInput.value.trim();
+    if (gameDir) payload.game_dir = gameDir;
+    if (extractorDir) payload.extractor_dir = extractorDir;
+    if (localRepo) payload.local_repo = localRepo;
+
+    try {
+      const result = await postJson("/api/extract", payload);
+      const backupText = result.backup_updated
+        ? "def.scs backup updated"
+        : "def.scs backup already up to date";
+      const bytesText = Number.isFinite(result.extracted_bytes)
+        ? `${result.extracted_bytes.toLocaleString("en-US")} bytes`
+        : "—";
+
+      el.extractResultBox.innerHTML = `
+        <div class="step-result-meta">
+          <strong>Extraction complete</strong>
+          <span>${escapeHtml(backupText)}</span>
+          <span>economy_data.sii: ${escapeHtml(bytesText)}</span>
+        </div>
+        <div class="step-result-path">${escapeHtml(result.extracted_economy_path || "")}</div>
+      `;
+      el.extractResultBox.classList.remove("hidden");
+      showToast("def.scs extracted successfully.", "success");
+    } catch (err) {
+      showUpdateError(err instanceof Error ? err.message : String(err));
+    } finally {
+      window.clearInterval(timerId);
+      labelEl.textContent = "Extract def.scs";
+      setStage2Busy(false, null);
+    }
+  }
+
+  async function fetchDiffPreviewData() {
+    const payload = {};
+    const localRepo = el.localRepoInput.value.trim();
+    const extractorDir = el.extractorDirInput.value.trim();
+    if (localRepo) payload.local_repo = localRepo;
+    if (extractorDir) payload.extractor_dir = extractorDir;
+    if (state.report && state.report.game_version && state.report.game_version.raw) {
+      payload.target_version = state.report.game_version.raw;
+    }
+
+    const preview = await postJson("/api/diff", payload);
+    if (Array.isArray(preview.mods)) {
+      preview.mods = sortDiffModsNaturally(preview.mods);
+    }
+    state.updatePreview = preview;
+    state.selectedModFolders = new Set(
+      (preview.mods || []).filter((m) => m.needs_update).map((m) => m.folder_name)
+    );
+    if (state.selectedModFolders.size === 0 && Array.isArray(preview.mods)) {
+      preview.mods.forEach((m) => state.selectedModFolders.add(m.folder_name));
+    }
+    if (preview.target_version) {
+      el.updateTargetTag.textContent = `Target: ${preview.target_version}`;
+    }
+    renderDiffPreview(preview);
+    updateSelectedModsUI();
+  }
+
+  async function runDiff() {
+    if (state.updateBusy) return;
+    hideUpdateError();
+    hideApplyConfirmation();
+    setStage2Busy(true, el.diffBtn);
+
+    const labelEl = el.diffBtn.querySelector(".btn-label");
+    labelEl.textContent = "Comparing...";
+
+    try {
+      await fetchDiffPreviewData();
+    } catch (err) {
+      showUpdateError(err instanceof Error ? err.message : String(err));
+    } finally {
+      labelEl.textContent = "Compare Diff";
+      setStage2Busy(false, null);
+    }
+  }
+
+  function sortDiffModsNaturally(mods) {
+    return [...mods].sort((a, b) => {
+      const na = extractMultiplierNumber(a.folder_name);
+      const nb = extractMultiplierNumber(b.folder_name);
+      if (na !== null && nb !== null && na !== nb) {
+        return na - nb;
+      }
+      return String(a.folder_name || "").localeCompare(String(b.folder_name || ""), "en", {
+        numeric: true,
+        sensitivity: "base",
+      });
+    });
+  }
+
+  function extractMultiplierNumber(folderName) {
+    const match = String(folderName || "").match(/(\d+)x\b/i) || String(folderName || "").match(/(\d+)/);
+    return match ? parseInt(match[1], 10) : null;
+  }
+
+  function extractVersionFromDescLine(line) {
+    const match = String(line || "").match(/ETS2\s+([0-9]+(?:\.[0-9]+)+(?:[a-z0-9._-]*)?)/i);
+    return match ? match[1] : null;
+  }
+
+  function renderVanillaChangesTableHtml(vanillaChanges) {
+    if (!Array.isArray(vanillaChanges) || vanillaChanges.length === 0) {
+      return `<p class="drawer-muted-note">No vanilla economy_data.sii changes.</p>`;
+    }
+
+    return `
+      <table class="diff-table">
+        <thead>
+          <tr>
+            <th>Kind</th>
+            <th>Key</th>
+            <th>Old → New</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${vanillaChanges
+            .map((ch) => {
+              const kindLabel =
+                ch.kind === "added"
+                  ? "+ Added"
+                  : ch.kind === "removed"
+                    ? "- Removed"
+                    : "~ Changed";
+              const kindClass =
+                ch.kind === "added"
+                  ? "diff-kind-added"
+                  : ch.kind === "removed"
+                    ? "diff-kind-removed"
+                    : "diff-kind-changed";
+              const valHtml =
+                ch.kind === "added"
+                  ? `<span class="diff-new-val">${escapeHtml(ch.new_value ?? "")}</span>`
+                  : ch.kind === "removed"
+                    ? `<span class="diff-old-val">${escapeHtml(ch.old_value ?? "")}</span>`
+                    : `<span class="diff-old-val">${escapeHtml(ch.old_value ?? "")}</span> → <span class="diff-new-val">${escapeHtml(ch.new_value ?? "")}</span>`;
+              return `
+                <tr>
+                  <td><span class="diff-kind ${kindClass}">${kindLabel}</span></td>
+                  <td>${escapeHtml(ch.key)}</td>
+                  <td>${valHtml}</td>
+                </tr>
+              `;
+            })
+            .join("")}
+        </tbody>
+      </table>
+    `;
+  }
+
+  function summarizeVanillaKinds(changes) {
+    let added = 0;
+    let changed = 0;
+    let removed = 0;
+    changes.forEach((ch) => {
+      if (ch.kind === "added") added += 1;
+      else if (ch.kind === "removed") removed += 1;
+      else changed += 1;
+    });
+    const parts = [];
+    if (added > 0) parts.push(`+${added} added`);
+    if (changed > 0) parts.push(`~${changed} changed`);
+    if (removed > 0) parts.push(`-${removed} removed`);
+    return parts.join(" · ");
+  }
+
+  function renderDiffPreview(preview) {
+    const mods = Array.isArray(preview.mods) ? preview.mods : [];
+    if (mods.length === 0) {
+      el.diffContainer.innerHTML = `<p class="drawer-muted-note">No updatable ETS2 mods found in the local repository.</p>`;
+      return;
+    }
+
+    const firstVanilla = Array.isArray(mods[0].vanilla_changes) ? mods[0].vanilla_changes : [];
+    const firstSig = JSON.stringify(firstVanilla);
+    const hasSharedVanilla =
+      mods.length > 1 &&
+      firstVanilla.length > 0 &&
+      mods.every((m) => JSON.stringify(m.vanilla_changes || []) === firstSig);
+
+    const sharedVanillaHtml = hasSharedVanilla
+      ? `
+        <details class="shared-vanilla-details" open>
+          <summary class="shared-vanilla-summary">
+            <span>Shared Vanilla Changes (${firstVanilla.length})</span>
+            <span class="shared-vanilla-counts">${escapeHtml(summarizeVanillaKinds(firstVanilla))}</span>
+          </summary>
+          <div class="shared-vanilla-body">
+            ${renderVanillaChangesTableHtml(firstVanilla)}
+          </div>
+        </details>
+      `
+      : "";
+
+    const itemsHtml = mods
+      .map((mod) => {
+        const checked = state.selectedModFolders.has(mod.folder_name) ? "checked" : "";
+        const vanillaChanges = Array.isArray(mod.vanilla_changes) ? mod.vanilla_changes : [];
+        const xpOverrides = Array.isArray(mod.preserved_xp_overrides) ? mod.preserved_xp_overrides : [];
+        const newXpKeys = Array.isArray(mod.new_vanilla_xp_keys) ? mod.new_vanilla_xp_keys : [];
+        const descChange = mod.description_change || null;
+
+        const statusBadge = mod.needs_update
+          ? `<span class="status-badge status-outdated">Outdated</span>`
+          : `<span class="status-badge status-up_to_date">Up to Date</span>`;
+
+        const oldVer = descChange ? extractVersionFromDescLine(descChange.old_line) : null;
+        const newVer = descChange ? extractVersionFromDescLine(descChange.new_line) : null;
+        const verDeltaHtml =
+          oldVer && newVer
+            ? `<span class="diff-ver-delta">${escapeHtml(oldVer)} → ${escapeHtml(newVer)}</span>`
+            : "";
+
+        const cargoXp = xpOverrides.find((xp) => xp.key === "exp_cargo_delivery");
+        const cargoXpHtml = cargoXp
+          ? `<span class="diff-xp-cargo">Cargo XP: ${escapeHtml(cargoXp.mod_value)}</span>`
+          : `<span>${xpOverrides.length} XP</span>`;
+
+        const rowStatsParts = [verDeltaHtml, cargoXpHtml].filter(Boolean).join("<span>·</span>");
+
+        const perModVanillaHtml = !hasSharedVanilla
+          ? `
+            <div>
+              <h4 class="diff-subhead">Vanilla economy_data.sii Changes (${vanillaChanges.length})</h4>
+              ${renderVanillaChangesTableHtml(vanillaChanges)}
+            </div>
+          `
+          : "";
+
+        const descHtml = descChange
+          ? `
+            <div>
+              <h4 class="diff-subhead">description.txt Version Line</h4>
+              <div class="diff-desc-line">
+                <span class="diff-desc-old">- ${escapeHtml(descChange.old_line)}</span>
+                <span class="diff-desc-new">+ ${escapeHtml(descChange.new_line)}</span>
+              </div>
+            </div>
+          `
+          : "";
+
+        const newXpWarnHtml =
+          newXpKeys.length > 0
+            ? `<div class="diff-xp-warning">New vanilla XP keys detected (manual review recommended): ${escapeHtml(newXpKeys.join(", "))}</div>`
+            : "";
+
+        const xpTableHtml =
+          xpOverrides.length > 0
+            ? `
+              <div>
+                <h4 class="diff-subhead">Preserved XP Values (${xpOverrides.length})</h4>
+                <table class="diff-table">
+                  <thead>
+                    <tr>
+                      <th>Key</th>
+                      <th>Vanilla → Mod</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${xpOverrides
+                      .map((xp) => {
+                        const desc = XP_KEY_DESCRIPTIONS[xp.key] || "";
+                        return `
+                        <tr>
+                          <td>
+                            <div class="xp-key-name">${escapeHtml(xp.key)}</div>
+                            ${desc ? `<div class="xp-key-desc">${escapeHtml(desc)}</div>` : ""}
+                          </td>
+                          <td><span class="diff-old-val">${escapeHtml(xp.vanilla_value)}</span> → <span class="diff-new-val">${escapeHtml(xp.mod_value)}</span></td>
+                        </tr>
+                      `;
+                      })
+                      .join("")}
+                  </tbody>
+                </table>
+              </div>
+            `
+            : "";
+
+        const summaryLabel = hasSharedVanilla
+          ? `Preserved XP Values (${xpOverrides.length})${descChange ? " · description.txt" : ""}`
+          : `Diff details (${vanillaChanges.length} vanilla · ${xpOverrides.length} XP)`;
+
+        return `
+          <div class="diff-mod-item">
+            <div class="diff-mod-row">
+              <label class="diff-mod-check">
+                <input type="checkbox" data-diff-folder="${escapeHtml(mod.folder_name)}" ${checked} />
+                <span>${escapeHtml(mod.folder_name)}</span>
+              </label>
+              <div class="diff-mod-stats">
+                ${rowStatsParts}
+                ${statusBadge}
+              </div>
+            </div>
+            <details class="diff-details">
+              <summary>${escapeHtml(summaryLabel)}</summary>
+              <div class="diff-details-body">
+                ${newXpWarnHtml}
+                ${descHtml}
+                ${perModVanillaHtml}
+                ${xpTableHtml}
+              </div>
+            </details>
+          </div>
+        `;
+      })
+      .join("");
+
+    el.diffContainer.innerHTML = `
+      ${sharedVanillaHtml}
+      <div class="diff-select-bar">
+        <span class="result-counter">${mods.length} local ${mods.length === 1 ? "mod" : "mods"} analyzed</span>
+        <div class="diff-select-actions">
+          <button type="button" class="action-btn" data-diff-select-all="true">Select All</button>
+          <button type="button" class="action-btn" data-diff-clear-all="true">Clear</button>
+        </div>
+      </div>
+      <div class="diff-mod-list">${itemsHtml}</div>
+    `;
+  }
+
+  function syncDiffCheckboxes() {
+    el.diffContainer.querySelectorAll("input[data-diff-folder]").forEach((cb) => {
+      cb.checked = state.selectedModFolders.has(cb.dataset.diffFolder);
+    });
+  }
+
+  function updateSelectedModsUI() {
+    const total = state.updatePreview && Array.isArray(state.updatePreview.mods)
+      ? state.updatePreview.mods.length
+      : 0;
+    const count = state.selectedModFolders.size;
+    el.selectedModsCounter.textContent = total > 0
+      ? `${count} / ${total} mods selected`
+      : "0 mods selected";
+
+    const canRun = !state.updateBusy && count > 0;
+    el.dryRunBtn.disabled = !canRun;
+    el.applyUpdateBtn.disabled = !canRun;
+  }
+
+  function showApplyConfirmation() {
+    const count = state.selectedModFolders.size;
+    if (count === 0) return;
+    el.updateConfirmText.textContent = `Update ${count} local ${count === 1 ? "mod" : "mods"}?`;
+    el.updateFooterActions.classList.add("hidden");
+    el.updateConfirmBar.classList.remove("hidden");
+    el.confirmApplyBtn.focus();
+  }
+
+  function hideApplyConfirmation() {
+    el.updateConfirmBar.classList.add("hidden");
+    el.updateFooterActions.classList.remove("hidden");
+  }
+
+  async function runApplyUpdates(dryRun) {
+    if (state.updateBusy || state.selectedModFolders.size === 0) return;
+    hideUpdateError();
+
+    const activeBtn = dryRun ? el.dryRunBtn : el.confirmApplyBtn;
+    const labelEl = activeBtn.querySelector(".btn-label");
+    const origLabel = labelEl.textContent;
+    labelEl.textContent = dryRun ? "Previewing..." : "Updating...";
+    setStage2Busy(true, activeBtn);
+
+    const payload = {
+      mods: Array.from(state.selectedModFolders),
+      dry_run: dryRun,
+    };
+    const localRepo = el.localRepoInput.value.trim();
+    const extractorDir = el.extractorDirInput.value.trim();
+    if (localRepo) payload.local_repo = localRepo;
+    if (extractorDir) payload.extractor_dir = extractorDir;
+    if (state.updatePreview && state.updatePreview.target_version) {
+      payload.target_version = state.updatePreview.target_version;
+    } else if (state.report && state.report.game_version && state.report.game_version.raw) {
+      payload.target_version = state.report.game_version.raw;
+    }
+
+    try {
+      const result = await postJson("/api/update", payload);
+      hideApplyConfirmation();
+      renderApplyResult(result);
+
+      if (dryRun) {
+        showToast(`Dry run complete: ${result.updated_count} mods ready to update.`, "info");
+      } else {
+        if (result.updated_count === 0 && result.skipped_count > 0) {
+          showToast("All selected local mods are already up to date.", "info");
+        } else {
+          showToast(
+            `Updated ${result.updated_count} local ${result.updated_count === 1 ? "mod" : "mods"} successfully.`,
+            "success"
+          );
+        }
+        await Promise.allSettled([fetchDiffPreviewData(), fetchReport()]);
+      }
+    } catch (err) {
+      showUpdateError(err instanceof Error ? err.message : String(err));
+    } finally {
+      labelEl.textContent = origLabel;
+      setStage2Busy(false, null);
+    }
+  }
+
+  function formatOutcomeMessage(outcome, dryRun) {
+    if (!outcome || !outcome.updated) {
+      return "No changes required";
+    }
+    const prefix = dryRun ? "Would update" : "Updated";
+    if (outcome.economy_updated && outcome.description_updated) {
+      return `${prefix} economy_data.sii and description.txt`;
+    }
+    if (outcome.economy_updated) {
+      return `${prefix} economy_data.sii`;
+    }
+    if (outcome.description_updated) {
+      return `${prefix} description.txt`;
+    }
+    return outcome.message || (dryRun ? "Update planned" : "Updated");
+  }
+
+  function renderApplyResult(result) {
+    el.applyResultTitle.textContent = result.dry_run
+      ? "Preview (Dry Run) Result — No Files Written"
+      : "Updates Applied";
+
+    const outcomes = Array.isArray(result.outcomes)
+      ? sortDiffModsNaturally(result.outcomes)
+      : [];
+    const rowsHtml = outcomes
+      .map(
+        (o) => `
+        <div class="outcome-row">
+          <div>
+            <div class="outcome-name">${escapeHtml(o.folder_name)}</div>
+            <div class="outcome-msg">${escapeHtml(formatOutcomeMessage(o, Boolean(result.dry_run)))}</div>
+          </div>
+          <span class="status-badge ${o.updated ? "status-up_to_date" : "status-unknown"}">
+            ${o.updated ? (result.dry_run ? "Planned" : "Updated") : "Skipped"}
+          </span>
+        </div>
+      `
+      )
+      .join("");
+
+    el.applyResultBox.innerHTML = `
+      <div class="step-result">
+        <div class="step-result-meta">
+          <span>Target: ${escapeHtml(result.target_version || "—")}</span>
+          <span>Updated: ${escapeHtml(String(result.updated_count ?? 0))}</span>
+          <span>Skipped: ${escapeHtml(String(result.skipped_count ?? 0))}</span>
+        </div>
+      </div>
+      <div class="outcome-list">${rowsHtml}</div>
+    `;
+    el.applyResultSection.classList.remove("hidden");
+    el.applyResultSection.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  // =========================================================================
   // Utilities
   // =========================================================================
 
@@ -1019,10 +1718,29 @@
       ? wm.supported_versions
       : [];
 
-    if (workshopVersions.length === 0) return "Belirsiz";
+    if (workshopVersions.length === 0) return "Unknown";
 
     const sorted = [...workshopVersions].sort((a, b) => compareVersionStrings(a, b));
     return sorted[sorted.length - 1];
+  }
+
+  function getLocalVersionInfo(localMod, gameVersion, workshopStatus) {
+    if (!localMod || !Array.isArray(localMod.compatible_versions) || localMod.compatible_versions.length === 0) {
+      return { version: null, isReady: false };
+    }
+    const sorted = [...localMod.compatible_versions].sort((a, b) => compareVersionStrings(a, b));
+    const version = sorted[sorted.length - 1];
+    let matchesGame = false;
+    if (gameVersion && typeof gameVersion.major === "number" && typeof gameVersion.minor === "number") {
+      const m = String(version).match(/(\d+)\.(\d+)/);
+      if (m) {
+        matchesGame = parseInt(m[1], 10) === gameVersion.major && parseInt(m[2], 10) === gameVersion.minor;
+      }
+    }
+    return {
+      version,
+      isReady: matchesGame && workshopStatus !== "up_to_date",
+    };
   }
 
   function compareVersionStrings(a, b) {
@@ -1044,20 +1762,21 @@
 
   function formatUnixTime(unixSeconds) {
     if (!unixSeconds || !Number.isFinite(unixSeconds)) {
-      return { date: "Bilinmiyor", full: "Bilinmiyor", relative: "" };
+      return { date: "Unknown", full: "Unknown", relative: "" };
     }
     const dateObj = new Date(unixSeconds * 1000);
-    const date = dateObj.toLocaleDateString("tr-TR", {
-      day: "2-digit",
+    const date = dateObj.toLocaleDateString("en-US", {
       month: "short",
+      day: "2-digit",
       year: "numeric",
     });
-    const full = dateObj.toLocaleString("tr-TR", {
-      day: "2-digit",
+    const full = dateObj.toLocaleString("en-US", {
       month: "short",
+      day: "2-digit",
       year: "numeric",
       hour: "2-digit",
       minute: "2-digit",
+      hour12: false,
     });
     const relative = formatRelativeTime(dateObj);
     return { date, full, relative };
@@ -1067,12 +1786,13 @@
     try {
       const d = new Date(isoString);
       if (Number.isNaN(d.getTime())) return isoString;
-      return d.toLocaleString("tr-TR", {
-        day: "2-digit",
+      return d.toLocaleString("en-US", {
         month: "short",
+        day: "2-digit",
         year: "numeric",
         hour: "2-digit",
         minute: "2-digit",
+        hour12: false,
       });
     } catch (_) {
       return isoString;
@@ -1081,17 +1801,17 @@
 
   function formatRelativeTime(dateObj) {
     const diffSec = Math.floor((Date.now() - dateObj.getTime()) / 1000);
-    if (diffSec < 60) return "az önce";
+    if (diffSec < 60) return "just now";
     const diffMin = Math.floor(diffSec / 60);
-    if (diffMin < 60) return `${diffMin} dk önce`;
+    if (diffMin < 60) return `${diffMin}m ago`;
     const diffHour = Math.floor(diffMin / 60);
-    if (diffHour < 24) return `${diffHour} saat önce`;
+    if (diffHour < 24) return `${diffHour}h ago`;
     const diffDay = Math.floor(diffHour / 24);
-    if (diffDay < 30) return `${diffDay} gün önce`;
+    if (diffDay < 30) return `${diffDay}d ago`;
     const diffMonth = Math.floor(diffDay / 30);
-    if (diffMonth < 12) return `${diffMonth} ay önce`;
+    if (diffMonth < 12) return `${diffMonth}mo ago`;
     const diffYear = Math.floor(diffMonth / 12);
-    return `${diffYear} yıl önce`;
+    return `${diffYear}y ago`;
   }
 
   function formatWorkshopDescription(raw) {
@@ -1129,7 +1849,7 @@
     link.remove();
     URL.revokeObjectURL(url);
 
-    showToast("Rapor JSON olarak indirildi.", "success");
+    showToast("Report exported as JSON.", "success");
   }
 
   async function copyText(text, successMsg) {
@@ -1148,7 +1868,7 @@
       }
       showToast(successMsg, "success");
     } catch (_) {
-      showToast("Kopyalama başarısız oldu.", "error");
+      showToast("Copy failed.", "error");
     }
   }
 

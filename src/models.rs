@@ -88,3 +88,82 @@ pub struct CliReport {
     pub mods: Vec<ModComparison>,
     pub summary: ReportSummary,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExtractResult {
+    pub game_def_path: PathBuf,
+    pub backup_def_path: PathBuf,
+    pub extracted_economy_path: PathBuf,
+    pub backup_updated: bool,
+    pub extracted_bytes: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeKind {
+    Added,
+    Changed,
+    Removed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SiiChange {
+    pub kind: ChangeKind,
+    pub key: String,
+    pub old_value: Option<String>,
+    pub new_value: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct XpOverride {
+    pub key: String,
+    pub vanilla_value: String,
+    pub mod_value: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DescriptionChange {
+    pub old_line: String,
+    pub new_line: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModUpdatePreview {
+    pub folder_name: String,
+    pub mod_path: PathBuf,
+    pub needs_update: bool,
+    pub vanilla_changes: Vec<SiiChange>,
+    pub preserved_xp_overrides: Vec<XpOverride>,
+    pub new_vanilla_xp_keys: Vec<String>,
+    pub description_change: Option<DescriptionChange>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdatePreview {
+    pub vanilla_economy_path: PathBuf,
+    pub local_repo: PathBuf,
+    pub target_version: String,
+    pub mods: Vec<ModUpdatePreview>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModApplyOutcome {
+    pub folder_name: String,
+    pub mod_path: PathBuf,
+    pub updated: bool,
+    pub economy_updated: bool,
+    pub description_updated: bool,
+    pub vanilla_changes_count: usize,
+    pub preserved_xp_count: usize,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateApplyResult {
+    pub dry_run: bool,
+    pub target_version: String,
+    pub vanilla_economy_path: PathBuf,
+    pub outcomes: Vec<ModApplyOutcome>,
+    pub updated_count: usize,
+    pub skipped_count: usize,
+}

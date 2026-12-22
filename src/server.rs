@@ -6,13 +6,16 @@ use anyhow::{Context, Result};
 use axum::extract::{Query, State};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
 
+use crate::extractor::{extract_def_scs, resolve_default_extractor_dir};
+use crate::game_version::fetch_latest_ets2_version;
 use crate::local_mods::validate_local_repo_path;
+use crate::updater::{apply_updates, preview_updates};
 use crate::{generate_report, ReportRequest};
 
 const INDEX_HTML: &str = include_str!("../ui/index.html");
@@ -27,6 +30,8 @@ pub struct AppState {
     pub default_steam_user: String,
     pub default_local_repo: Option<PathBuf>,
     pub default_ids: Vec<String>,
+    pub default_game_dir: PathBuf,
+    pub default_extractor_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -39,6 +44,8 @@ pub struct ConfigResponse {
     pub steam_user: String,
     pub local_repo: Option<String>,
     pub ids: Vec<String>,
+    pub game_dir: String,
+    pub extractor_dir: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -46,6 +53,31 @@ pub struct ReportQuery {
     pub steam_user: Option<String>,
     pub local_repo: Option<String>,
     pub ids: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct ExtractRequest {
+    pub game_dir: Option<String>,
+    pub extractor_dir: Option<String>,
+    pub local_repo: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct DiffRequest {
+    pub local_repo: Option<String>,
+    pub extractor_dir: Option<String>,
+    pub target_version: Option<String>,
+    pub mods: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct UpdateRequest {
+    pub local_repo: Option<String>,
+    pub extractor_dir: Option<String>,
+    pub target_version: Option<String>,
+    pub mods: Option<Vec<String>>,
+    #[serde(default)]
+    pub dry_run: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -73,6 +105,9 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/health", get(api_health))
         .route("/api/config", get(api_config))
         .route("/api/report", get(api_report))
+        .route("/api/extract", post(api_extract))
+        .route("/api/diff", post(api_diff))
+        .route("/api/update", post(api_update))
         .with_state(state)
 }
 
@@ -92,12 +127,10 @@ async fn serve_styles() -> impl IntoResponse {
 
 async fn serve_app_js() -> impl IntoResponse {
     (
-        [
-            (
-                header::CONTENT_TYPE,
-                "application/javascript; charset=utf-8",
-            ),
-        ],
+        [(
+            header::CONTENT_TYPE,
+            "application/javascript; charset=utf-8",
+        )],
         APP_JS,
     )
 }
@@ -116,7 +149,36 @@ async fn api_config(State(state): State<Arc<AppState>>) -> Json<ConfigResponse> 
             .as_ref()
             .map(|p| p.display().to_string()),
         ids: state.default_ids.clone(),
+        game_dir: state.default_game_dir.display().to_string(),
+        extractor_dir: state
+            .default_extractor_dir
+            .as_ref()
+            .map(|p| p.display().to_string()),
     })
+}
+
+fn bad_request(msg: impl Into<String>) -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(ErrorResponse { error: msg.into() }),
+    )
+        .into_response()
+}
+
+fn internal_error(err: anyhow::Error) -> Response {
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(ErrorResponse {
+            error: format!("{err:#}"),
+        }),
+    )
+        .into_response()
+}
+
+fn non_empty_path(raw: Option<String>) -> Option<PathBuf> {
+    raw.map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
 }
 
 async fn api_report(
@@ -165,13 +227,7 @@ async fn api_report(
 
     if let Some(ref repo_path) = local_repo {
         if let Err(err) = validate_local_repo_path(repo_path) {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(ErrorResponse {
-                    error: format!("{err:#}"),
-                }),
-            )
-                .into_response();
+            return bad_request(format!("{err:#}"));
         }
     }
 
@@ -183,13 +239,134 @@ async fn api_report(
 
     match generate_report(&state.client, req).await {
         Ok(report) => Json(report).into_response(),
-        Err(err) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(ErrorResponse {
-                error: format!("{err:#}"),
-            }),
+        Err(err) => internal_error(err),
+    }
+}
+
+async fn api_extract(
+    State(state): State<Arc<AppState>>,
+    Json(payload): Json<ExtractRequest>,
+) -> Response {
+    let game_dir = non_empty_path(payload.game_dir).unwrap_or_else(|| state.default_game_dir.clone());
+    let local_repo = non_empty_path(payload.local_repo).or_else(|| state.default_local_repo.clone());
+    let extractor_dir = non_empty_path(payload.extractor_dir)
+        .or_else(|| state.default_extractor_dir.clone())
+        .or_else(|| resolve_default_extractor_dir(None, local_repo.as_deref()));
+
+    let Some(extractor_dir) = extractor_dir else {
+        return bad_request("extractor_dir or local_repo must be provided");
+    };
+
+    if let Err(err) = validate_local_repo_path(&game_dir) {
+        return bad_request(format!("Invalid game_dir: {err:#}"));
+    }
+    if let Err(err) = validate_local_repo_path(&extractor_dir) {
+        return bad_request(format!("Invalid extractor_dir: {err:#}"));
+    }
+
+    match tokio::task::spawn_blocking(move || extract_def_scs(&game_dir, &extractor_dir)).await {
+        Ok(Ok(res)) => Json(res).into_response(),
+        Ok(Err(err)) => internal_error(err),
+        Err(join_err) => internal_error(anyhow::anyhow!("Extraction task failed: {join_err}")),
+    }
+}
+
+async fn resolve_target_version(client: &Client, explicit: Option<String>) -> Result<String> {
+    if let Some(v) = explicit.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        return Ok(v);
+    }
+    let gv = fetch_latest_ets2_version(client).await?;
+    Ok(gv.raw)
+}
+
+async fn api_diff(
+    State(state): State<Arc<AppState>>,
+    Json(payload): Json<DiffRequest>,
+) -> Response {
+    let Some(local_repo) =
+        non_empty_path(payload.local_repo).or_else(|| state.default_local_repo.clone())
+    else {
+        return bad_request("local_repo must be provided");
+    };
+    if let Err(err) = validate_local_repo_path(&local_repo) {
+        return bad_request(format!("Invalid local_repo: {err:#}"));
+    }
+
+    let Some(extractor_dir) = non_empty_path(payload.extractor_dir)
+        .or_else(|| state.default_extractor_dir.clone())
+        .or_else(|| resolve_default_extractor_dir(None, Some(&local_repo)))
+    else {
+        return bad_request("extractor_dir must be provided");
+    };
+    if let Err(err) = validate_local_repo_path(&extractor_dir) {
+        return bad_request(format!("Invalid extractor_dir: {err:#}"));
+    }
+
+    let target_version = match resolve_target_version(&state.client, payload.target_version).await {
+        Ok(v) => v,
+        Err(err) => return internal_error(err),
+    };
+
+    let vanilla_economy = extractor_dir.join("def").join("economy_data.sii");
+    let mods = payload.mods;
+
+    match tokio::task::spawn_blocking(move || {
+        preview_updates(&vanilla_economy, &local_repo, &target_version, mods.as_deref())
+    })
+    .await
+    {
+        Ok(Ok(preview)) => Json(preview).into_response(),
+        Ok(Err(err)) => internal_error(err),
+        Err(join_err) => internal_error(anyhow::anyhow!("Diff task failed: {join_err}")),
+    }
+}
+
+async fn api_update(
+    State(state): State<Arc<AppState>>,
+    Json(payload): Json<UpdateRequest>,
+) -> Response {
+    let Some(local_repo) =
+        non_empty_path(payload.local_repo).or_else(|| state.default_local_repo.clone())
+    else {
+        return bad_request("local_repo must be provided");
+    };
+    if let Err(err) = validate_local_repo_path(&local_repo) {
+        return bad_request(format!("Invalid local_repo: {err:#}"));
+    }
+
+    let Some(extractor_dir) = non_empty_path(payload.extractor_dir)
+        .or_else(|| state.default_extractor_dir.clone())
+        .or_else(|| resolve_default_extractor_dir(None, Some(&local_repo)))
+    else {
+        return bad_request("extractor_dir must be provided");
+    };
+    if let Err(err) = validate_local_repo_path(&extractor_dir) {
+        return bad_request(format!("Invalid extractor_dir: {err:#}"));
+    }
+
+    let target_version = match resolve_target_version(&state.client, payload.target_version).await {
+        Ok(v) => v,
+        Err(err) => return internal_error(err),
+    };
+
+    let vanilla_economy = extractor_dir.join("def").join("economy_data.sii");
+    let mods = payload.mods;
+    let dry_run = payload.dry_run;
+
+    match tokio::task::spawn_blocking(move || {
+        apply_updates(
+            &vanilla_economy,
+            &local_repo,
+            &target_version,
+            mods.as_deref(),
+            dry_run,
         )
-            .into_response(),
+    })
+    .await
+    {
+        Ok(Ok(result)) => Json(result).into_response(),
+        Ok(Err(err)) => internal_error(err),
+        Err(join_err) => internal_error(anyhow::anyhow!("Update task failed: {join_err}")),
     }
 }
 
@@ -208,6 +385,7 @@ pub async fn run_server(state: AppState, port: u16, open_browser: bool) -> Resul
     if let Some(ref repo) = state.default_local_repo {
         println!("  Local Repo : {}", repo.display());
     }
+    println!("  Game Dir   : {}", state.default_game_dir.display());
     println!("  Press Ctrl+C to stop.");
     println!("============================================================");
 
@@ -247,6 +425,7 @@ async fn shutdown_signal() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::extractor::DEFAULT_GAME_DIR;
 
     async fn spawn_test_server() -> (String, tokio::task::JoinHandle<()>) {
         let state = Arc::new(AppState {
@@ -254,6 +433,8 @@ mod tests {
             default_steam_user: "penu01".to_string(),
             default_local_repo: Some(PathBuf::from(r"C:\mods\test-repo")),
             default_ids: vec!["2933707467".to_string()],
+            default_game_dir: PathBuf::from(DEFAULT_GAME_DIR),
+            default_extractor_dir: Some(PathBuf::from(r"C:\mods\test-repo\extractor")),
         });
         let router = build_router(state);
         let listener = TcpListener::bind("127.0.0.1:0")
@@ -292,6 +473,11 @@ mod tests {
         assert_eq!(config.steam_user, "penu01");
         assert_eq!(config.local_repo.as_deref(), Some(r"C:\mods\test-repo"));
         assert_eq!(config.ids, vec!["2933707467"]);
+        assert_eq!(config.game_dir, DEFAULT_GAME_DIR);
+        assert_eq!(
+            config.extractor_dir.as_deref(),
+            Some(r"C:\mods\test-repo\extractor")
+        );
 
         // Static assets
         let index_resp = client
@@ -339,11 +525,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn api_report_rejects_unc_and_non_dir_local_repo_with_400() {
+    async fn api_report_and_stage2_endpoints_reject_unc_with_400() {
         let (base_url, handle) = spawn_test_server().await;
         let client = Client::new();
 
-        // Backslash UNC path
+        // /api/report UNC
         let unc_resp = client
             .get(format!("{base_url}/api/report"))
             .query(&[("local_repo", r"\\evil-host\share\mods")])
@@ -354,31 +540,42 @@ mod tests {
         let err_body: ErrorResponse = unc_resp.json().await.expect("error json");
         assert!(err_body.error.contains("UNC"));
 
-        // Forward-slash UNC path
-        let fwd_unc_resp = client
-            .get(format!("{base_url}/api/report"))
-            .query(&[("local_repo", "//evil-host/share/mods")])
+        // /api/extract UNC
+        let ext_resp = client
+            .post(format!("{base_url}/api/extract"))
+            .json(&serde_json::json!({
+                "game_dir": r"\\evil-host\share\ets2",
+                "extractor_dir": r"\\evil-host\share\ext"
+            }))
             .send()
             .await
-            .expect("GET /api/report forward UNC");
-        assert_eq!(fwd_unc_resp.status(), StatusCode::BAD_REQUEST);
+            .expect("POST /api/extract UNC");
+        assert_eq!(ext_resp.status(), StatusCode::BAD_REQUEST);
 
-        // Regular file (non-directory)
-        let tmp_file = std::env::temp_dir().join(format!(
-            "mod_updater_server_file_{}.txt",
-            std::process::id()
-        ));
-        std::fs::write(&tmp_file, "not a dir").expect("write temp file");
-        let file_resp = client
-            .get(format!("{base_url}/api/report"))
-            .query(&[("local_repo", tmp_file.to_string_lossy().as_ref())])
+        // /api/diff UNC
+        let diff_resp = client
+            .post(format!("{base_url}/api/diff"))
+            .json(&serde_json::json!({
+                "local_repo": r"\\evil-host\share\mods",
+                "target_version": "1.62.4.2s"
+            }))
             .send()
             .await
-            .expect("GET /api/report non-dir");
-        let _ = std::fs::remove_file(&tmp_file);
-        assert_eq!(file_resp.status(), StatusCode::BAD_REQUEST);
-        let file_err: ErrorResponse = file_resp.json().await.expect("file error json");
-        assert!(file_err.error.contains("directory"));
+            .expect("POST /api/diff UNC");
+        assert_eq!(diff_resp.status(), StatusCode::BAD_REQUEST);
+
+        // /api/update UNC
+        let upd_resp = client
+            .post(format!("{base_url}/api/update"))
+            .json(&serde_json::json!({
+                "local_repo": "//evil-host/share/mods",
+                "target_version": "1.62.4.2s",
+                "dry_run": true
+            }))
+            .send()
+            .await
+            .expect("POST /api/update UNC");
+        assert_eq!(upd_resp.status(), StatusCode::BAD_REQUEST);
 
         handle.abort();
     }

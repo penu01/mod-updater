@@ -1,5 +1,5 @@
 /* ==========================================================================
-   ETS2 Atölye Mod Updater — Instrument / Dispatch Utility Console
+   ETS2 Workshop Mod Updater — Instrument / Dispatch Utility Console
    Impeccable Frontend Craft • Zero CDN dependencies • WCAG AA+ contrast
    ========================================================================== */
 
@@ -365,6 +365,11 @@ kbd {
   cursor: not-allowed;
 }
 
+.btn.is-loading:disabled {
+  opacity: 0.9;
+  cursor: progress;
+}
+
 .btn-sm {
   height: 30px;
   padding: 0 11px;
@@ -416,10 +421,12 @@ kbd {
   display: none;
   width: 14px;
   height: 14px;
-  border: 2px solid rgba(12, 13, 15, 0.28);
+  flex-shrink: 0;
+  border: 2px solid rgba(12, 13, 15, 0.25);
   border-top-color: var(--accent-action-ink);
   border-radius: 50%;
-  animation: spin 0.7s linear infinite;
+  animation: spin 0.75s linear infinite;
+  will-change: transform;
 }
 
 .btn.is-loading .btn-spinner {
@@ -432,6 +439,7 @@ kbd {
 }
 
 @keyframes spin {
+  from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
 }
 
@@ -896,13 +904,20 @@ tr:hover .id-pill svg,
 }
 
 /* Quiet Neutral Local Repo Match */
+.local-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 210px;
+}
+
 .local-badge {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   font-family: var(--font-mono);
   font-size: var(--text-sm);
-  max-width: 190px;
+  max-width: 210px;
 }
 
 .local-badge.is-matched {
@@ -922,6 +937,21 @@ tr:hover .id-pill svg,
 
 .local-badge.is-none {
   color: var(--text-muted);
+}
+
+.local-ver-sub {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.local-ver-sub.is-ready {
+  color: var(--status-ok);
+  font-weight: 600;
 }
 
 /* Date Cell */
@@ -1383,6 +1413,385 @@ tr:hover .action-btn,
 }
 
 /* ==========================================================================
+   Stage 2: Local Update & Diff Slide-Over Drawer
+   ========================================================================== */
+
+.update-drawer {
+  width: min(720px, 100vw);
+}
+
+.update-header-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.update-target-tag {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 2px 7px;
+}
+
+.btn-spinner-light {
+  border-color: rgba(238, 240, 243, 0.22);
+  border-top-color: var(--accent-action);
+}
+
+.shared-vanilla-details {
+  border-bottom: 1px solid var(--border-subtle);
+  padding-bottom: 12px;
+  margin-bottom: 4px;
+}
+
+.shared-vanilla-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  cursor: pointer;
+  user-select: none;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+  padding: 4px 0;
+}
+
+.shared-vanilla-summary:hover {
+  color: var(--accent-action-hover);
+}
+
+.shared-vanilla-counts {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.shared-vanilla-body {
+  margin-top: 8px;
+}
+
+.diff-ver-delta {
+  color: var(--status-outdated);
+}
+
+.diff-xp-cargo {
+  color: var(--text-primary);
+}
+
+.xp-key-name {
+  color: var(--text-primary);
+}
+
+.xp-key-desc {
+  margin-top: 2px;
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  line-height: 1.35;
+  color: var(--text-muted);
+}
+
+.update-drawer-body {
+  gap: 0;
+  padding-top: 8px;
+}
+
+.step-section {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.step-section:last-child {
+  border-bottom: none;
+}
+
+.step-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.step-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.step-num {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-action);
+}
+
+.step-inputs {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+.step-result {
+  padding: 9px 12px;
+  background: var(--bg-elevated);
+  border-left: 2px solid var(--status-ok-dot);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  font-size: var(--text-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.step-result-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.step-result-path {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  word-break: break-all;
+}
+
+/* Diff Mod List & Selection Controls */
+.diff-select-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.diff-select-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.diff-mod-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.diff-mod-item {
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 10px 0;
+}
+
+.diff-mod-item:last-child {
+  border-bottom: none;
+}
+
+.diff-mod-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.diff-mod-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.diff-mod-check input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent-action);
+  cursor: pointer;
+}
+
+.diff-mod-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.diff-details {
+  margin-top: 8px;
+}
+
+.diff-details summary {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+  padding: 2px 0;
+}
+
+.diff-details summary:hover {
+  color: var(--text-primary);
+}
+
+.diff-details-body {
+  margin-top: 8px;
+  padding-left: 12px;
+  border-left: 1px solid var(--border-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.diff-subhead {
+  margin: 0 0 4px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+/* Compact Flat Diff Table */
+.diff-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.diff-table th {
+  text-align: left;
+  padding: 5px 8px;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border-strong);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.diff-table td {
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  vertical-align: top;
+  word-break: break-word;
+}
+
+.diff-table tr:last-child td {
+  border-bottom: none;
+}
+
+.diff-kind {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.diff-kind-added { color: var(--status-ok); }
+.diff-kind-changed { color: var(--status-outdated); }
+.diff-kind-removed { color: var(--status-danger); }
+
+.diff-old-val {
+  color: var(--text-muted);
+}
+
+.diff-new-val {
+  color: var(--text-primary);
+}
+
+.diff-desc-line {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.diff-desc-old { color: var(--text-muted); }
+.diff-desc-new { color: var(--status-ok); }
+
+.diff-xp-warning {
+  padding: 8px 10px;
+  background: var(--status-outdated-bg);
+  border-left: 2px solid var(--status-outdated-dot);
+  font-size: var(--text-xs);
+  color: var(--status-outdated);
+}
+
+.update-drawer-footer {
+  flex-wrap: wrap;
+}
+
+.update-footer-actions,
+.update-confirm-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.update-confirm-text {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--status-outdated);
+}
+
+.outcome-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.outcome-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: var(--text-sm);
+}
+
+.outcome-row:last-child {
+  border-bottom: none;
+}
+
+.outcome-name {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.outcome-msg {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+/* ==========================================================================
    Footer & Toast
    ========================================================================== */
 
@@ -1513,5 +1922,10 @@ tr:hover .action-btn,
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+
+  .btn-spinner {
+    animation-duration: 1.4s !important;
+    animation-iteration-count: infinite !important;
   }
 }

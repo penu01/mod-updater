@@ -1,31 +1,37 @@
 mod compare;
 mod display;
+mod extractor;
 mod game_version;
 mod local_mods;
 mod models;
 mod server;
 mod steam_workshop;
+mod updater;
 
 use std::path::PathBuf;
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use clap::Parser;
 use reqwest::Client;
 
 use crate::compare::compare_mod;
 use crate::display::{build_summary, render_json, render_table};
+use crate::extractor::{
+    extract_def_scs, resolve_default_extractor_dir, resolve_default_game_dir,
+};
 use crate::game_version::fetch_latest_ets2_version;
 use crate::local_mods::{match_local_mod, scan_local_repo};
 use crate::models::{CliReport, DEFAULT_STEAM_USER, DEFAULT_WORKSHOP_IDS, ETS2_APP_ID};
 use crate::server::{resolve_default_local_repo, run_server, AppState};
 use crate::steam_workshop::{discover_user_workshop_ids, fetch_workshop_mod_details};
+use crate::updater::{apply_updates, preview_updates, render_diff_cli};
 
 #[derive(Debug, Parser)]
 #[command(
     name = "mod-updater",
     version,
-    about = "ETS2 Steam Workshop mod version checker & Web UI"
+    about = "ETS2 Steam Workshop mod version checker, local updater & Web UI"
 )]
 struct Cli {
     /// Steam vanity username or SteamID64 whose ETS2 Workshop mods will be checked
@@ -39,6 +45,34 @@ struct Cli {
     /// Optional path to local ETS2 mod repository (e.g. C:\Users\penu\Documents\GitHub\ETS2-ATS-XP-Mods)
     #[arg(long)]
     local_repo: Option<PathBuf>,
+
+    /// Path to ETS2 Steam installation containing def.scs
+    #[arg(long)]
+    game_dir: Option<PathBuf>,
+
+    /// Path to extractor folder containing scs_extractor.exe (defaults to <local-repo>\extractor)
+    #[arg(long)]
+    extractor_dir: Option<PathBuf>,
+
+    /// Backup def.scs from --game-dir and run scs_extractor.exe into --extractor-dir
+    #[arg(long)]
+    extract: bool,
+
+    /// Preview diff between extracted vanilla economy_data.sii and local mods
+    #[arg(long)]
+    diff: bool,
+
+    /// Rebase local mods onto extracted vanilla economy_data.sii and update description.txt
+    #[arg(long)]
+    update: bool,
+
+    /// Preview --update changes without writing any files to disk
+    #[arg(long)]
+    dry_run: bool,
+
+    /// Comma-separated local mod folder names to target for --diff / --update (e.g. ETS2-2X-MOD,ETS2-4X-MOD)
+    #[arg(long, value_delimiter = ',')]
+    mods: Option<Vec<String>>,
 
     /// Output results as formatted JSON instead of a CLI table
     #[arg(long)]
@@ -149,6 +183,13 @@ async fn main() -> Result<()> {
         .build()
         .context("Failed to initialize HTTP client")?;
 
+    let default_game_dir = resolve_default_game_dir(cli.game_dir.clone());
+    let resolved_local_repo = resolve_default_local_repo(cli.local_repo.clone());
+    let resolved_extractor_dir = resolve_default_extractor_dir(
+        cli.extractor_dir.clone(),
+        resolved_local_repo.as_deref(),
+    );
+
     if cli.ui {
         let default_ids_list = cli
             .ids
@@ -161,10 +202,84 @@ async fn main() -> Result<()> {
         let state = AppState {
             client,
             default_steam_user: cli.steam_user,
-            default_local_repo: resolve_default_local_repo(cli.local_repo),
+            default_local_repo: resolved_local_repo,
             default_ids: default_ids_list,
+            default_game_dir,
+            default_extractor_dir: resolved_extractor_dir,
         };
         return run_server(state, cli.port, cli.open).await;
+    }
+
+    // Stage 2 CLI operations: --extract, --diff, --update
+    if cli.extract || cli.diff || cli.update {
+        let Some(extractor_dir) = resolved_extractor_dir else {
+            bail!("--extractor-dir or --local-repo is required for Stage 2 operations");
+        };
+
+        if cli.extract {
+            let ext_res = extract_def_scs(&default_game_dir, &extractor_dir)?;
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&ext_res)?);
+            } else {
+                println!(
+                    "Extracted {} ({} bytes; backup_updated={})",
+                    ext_res.extracted_economy_path.display(),
+                    ext_res.extracted_bytes,
+                    ext_res.backup_updated
+                );
+            }
+        }
+
+        if cli.diff || cli.update {
+            let Some(local_repo) = resolved_local_repo else {
+                bail!("--local-repo is required for --diff / --update");
+            };
+            let game_version = fetch_latest_ets2_version(&client)
+                .await
+                .context("Failed to fetch latest ETS2 game version")?;
+            let vanilla_economy = extractor_dir.join("def").join("economy_data.sii");
+
+            if cli.diff {
+                let preview = preview_updates(
+                    &vanilla_economy,
+                    &local_repo,
+                    &game_version.raw,
+                    cli.mods.as_deref(),
+                )?;
+                if cli.json {
+                    println!("{}", serde_json::to_string_pretty(&preview)?);
+                } else {
+                    print!("{}", render_diff_cli(&preview));
+                }
+            }
+
+            if cli.update {
+                let result = apply_updates(
+                    &vanilla_economy,
+                    &local_repo,
+                    &game_version.raw,
+                    cli.mods.as_deref(),
+                    cli.dry_run,
+                )?;
+                if cli.json {
+                    println!("{}", serde_json::to_string_pretty(&result)?);
+                } else {
+                    let mode = if result.dry_run { "DRY RUN" } else { "APPLIED" };
+                    println!(
+                        "Update [{mode}] target={} | updated={} | skipped={}",
+                        result.target_version, result.updated_count, result.skipped_count
+                    );
+                    for o in &result.outcomes {
+                        println!(
+                            "  - {}: {} (vanilla_changes={}, xp_preserved={})",
+                            o.folder_name, o.message, o.vanilla_changes_count, o.preserved_xp_count
+                        );
+                    }
+                }
+            }
+        }
+
+        return Ok(());
     }
 
     let report = generate_report(

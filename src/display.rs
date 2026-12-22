@@ -54,13 +54,13 @@ fn format_supported_versions(item: &ModComparison) -> String {
 
 fn status_cell(status: ComparisonStatus) -> Cell {
     match status {
-        ComparisonStatus::UpToDate => Cell::new("UP TO DATE / GUNCEL")
+        ComparisonStatus::UpToDate => Cell::new("UP TO DATE")
             .fg(Color::Green)
             .add_attribute(Attribute::Bold),
-        ComparisonStatus::Outdated => Cell::new("OUTDATED / ESKI")
+        ComparisonStatus::Outdated => Cell::new("OUTDATED")
             .fg(Color::Red)
             .add_attribute(Attribute::Bold),
-        ComparisonStatus::Unknown => Cell::new("UNKNOWN / BILINMIYOR")
+        ComparisonStatus::Unknown => Cell::new("UNKNOWN")
             .fg(Color::Yellow)
             .add_attribute(Attribute::Bold),
     }
@@ -164,6 +164,7 @@ mod tests {
         let table_str = render_table(&report);
         assert!(table_str.contains("2933707467"));
         assert!(table_str.contains("UP TO DATE"));
+        assert!(!table_str.contains("UP TO DATE /"));
         assert!(table_str.contains("1 total | 1 up-to-date"));
 
         let json_str = render_json(&report).expect("json serialization");

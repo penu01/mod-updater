@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="tr">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ETS2 Atölye Mod Updater</title>
+  <title>ETS2 Workshop Mod Updater</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -18,31 +18,31 @@
             <circle cx="5.5" cy="18.5" r="2.5" />
             <circle cx="18.5" cy="18.5" r="2.5" />
           </svg>
-          <h1>ETS2 Atölye Mod Updater</h1>
+          <h1>ETS2 Workshop Mod Updater</h1>
         </div>
 
-        <div class="game-version-pill" id="gameVersionPill" title="Güncel ETS2 sürüm bilgisi yükleniyor...">
+        <div class="game-version-pill" id="gameVersionPill" title="Loading current ETS2 game version...">
           <span class="status-dot" id="versionStatusDot" aria-hidden="true"></span>
           <span class="version-pill-main" id="gameVersionShort">ETS2 —</span>
           <span class="version-pill-sep" aria-hidden="true">·</span>
-          <span class="version-pill-sub" id="gameVersionMeta">Sürüm sorgulanıyor...</span>
+          <span class="version-pill-sub" id="gameVersionMeta">Checking version...</span>
         </div>
       </div>
 
       <form class="control-bar" id="controlForm" autocomplete="off">
         <div class="control-field control-field-user">
-          <label for="steamUserInput">Steam Kullanıcı</label>
+          <label for="steamUserInput">Steam User</label>
           <input
             type="text"
             id="steamUserInput"
             name="steam_user"
-            placeholder="penu01 veya SteamID64"
+            placeholder="penu01 or SteamID64"
             spellcheck="false"
           />
         </div>
 
         <div class="control-field control-field-repo">
-          <label for="localRepoInput">Yerel Repo Yolu <span class="label-optional">(opsiyonel)</span></label>
+          <label for="localRepoInput">Local Repo Path <span class="label-optional">(optional)</span></label>
           <div class="input-with-actions">
             <input
               type="text"
@@ -55,16 +55,16 @@
               type="button"
               class="input-helper-btn hidden"
               id="defaultRepoBtn"
-              title="Varsayılan yerel repo yolunu geri yükle"
+              title="Restore default local repository path"
             >
-              Varsayılan
+              Default
             </button>
             <button
               type="button"
               class="input-clear-btn hidden"
               id="clearRepoBtn"
-              title="Yerel repo yolunu temizle"
-              aria-label="Yerel repo yolunu temizle"
+              title="Clear local repository path"
+              aria-label="Clear local repository path"
             >
               <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
                 <line x1="18" y1="6" x2="6" y2="18" />
@@ -75,14 +75,14 @@
         </div>
 
         <div class="control-actions">
-          <button type="submit" class="btn btn-primary" id="refreshBtn" title="Yenile (R)">
+          <button type="submit" class="btn btn-primary" id="refreshBtn" title="Refresh (R)">
             <span class="btn-spinner" aria-hidden="true"></span>
             <svg class="btn-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polyline points="23 4 23 10 17 10" />
               <polyline points="1 20 1 14 7 14" />
               <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
             </svg>
-            <span class="btn-label">Kontrol Et</span>
+            <span class="btn-label">Check Now</span>
             <kbd class="btn-kbd" aria-hidden="true">R</kbd>
           </button>
         </div>
@@ -94,16 +94,16 @@
       <section class="error-banner hidden" id="errorBanner" role="alert">
         <span class="error-dot" aria-hidden="true"></span>
         <div class="error-banner-body">
-          <strong class="error-banner-title">Veri alınırken bir hata oluştu</strong>
+          <strong class="error-banner-title">Failed to load data</strong>
           <p class="error-banner-message" id="errorMessage"></p>
         </div>
-        <button type="button" class="btn btn-danger-outline btn-sm" id="retryBtn">Tekrar Dene</button>
+        <button type="button" class="btn btn-danger-outline btn-sm" id="retryBtn">Retry</button>
       </section>
 
       <!-- Hairline-Separated Summary & Filter Strip -->
-      <section class="summary-strip" aria-label="Mod Durum Özeti ve Filtresi">
+      <section class="summary-strip" aria-label="Mod Status Summary and Filter">
         <button type="button" class="summary-segment segment-all is-active" data-filter="all" aria-pressed="true">
-          <span class="summary-label">Toplam Mod</span>
+          <span class="summary-label">Total Mods</span>
           <span class="summary-value-row">
             <span class="summary-value" id="kpiTotal">—</span>
             <span class="summary-tag" id="kpiTotalSub"></span>
@@ -113,7 +113,7 @@
         <button type="button" class="summary-segment segment-up-to-date" data-filter="up_to_date" aria-pressed="false">
           <span class="summary-label">
             <span class="seg-dot dot-ok" aria-hidden="true"></span>
-            Güncel
+            Up to Date
           </span>
           <span class="summary-value-row">
             <span class="summary-value" id="kpiUpToDate">—</span>
@@ -123,7 +123,7 @@
         <button type="button" class="summary-segment segment-outdated" data-filter="outdated" aria-pressed="false">
           <span class="summary-label">
             <span class="seg-dot dot-outdated" aria-hidden="true"></span>
-            Güncelleme Gerekli
+            Outdated
           </span>
           <span class="summary-value-row">
             <span class="summary-value" id="kpiOutdated">—</span>
@@ -133,7 +133,7 @@
         <button type="button" class="summary-segment segment-unknown" data-filter="unknown" aria-pressed="false">
           <span class="summary-label">
             <span class="seg-dot dot-unknown" aria-hidden="true"></span>
-            Bilinmiyor
+            Unknown
           </span>
           <span class="summary-value-row">
             <span class="summary-value" id="kpiUnknown">—</span>
@@ -142,7 +142,7 @@
       </section>
 
       <!-- Streamlined Toolbar -->
-      <section class="toolbar" aria-label="Arama ve Görünüm">
+      <section class="toolbar" aria-label="Search and View Controls">
         <div class="search-box">
           <svg class="search-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="11" cy="11" r="8" />
@@ -151,11 +151,11 @@
           <input
             type="search"
             id="searchInput"
-            placeholder="Mod adı, ID veya klasör ara..."
-            aria-label="Mod adı, Workshop ID veya klasör ara"
+            placeholder="Search mod name, ID, or folder..."
+            aria-label="Search mod name, Workshop ID, or folder"
           />
           <kbd class="search-kbd" id="searchKbd" aria-hidden="true">/</kbd>
-          <button type="button" class="search-clear-btn hidden" id="clearSearchBtn" aria-label="Aramayı temizle">
+          <button type="button" class="search-clear-btn hidden" id="clearSearchBtn" aria-label="Clear search">
             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
               <line x1="18" y1="6" x2="6" y2="18" />
               <line x1="6" y1="6" x2="18" y2="18" />
@@ -166,25 +166,33 @@
         <div class="toolbar-right">
           <span class="result-counter" id="resultCounter"></span>
 
-          <div class="view-toggle" role="group" aria-label="Görünüm Modu">
-            <button type="button" class="view-btn is-active" id="viewTableBtn" data-view="table" title="Tablo Görünümü" aria-pressed="true">
+          <div class="view-toggle" role="group" aria-label="View Mode">
+            <button type="button" class="view-btn is-active" id="viewTableBtn" data-view="table" title="Table View" aria-pressed="true">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
                 <line x1="3" y1="6" x2="21" y2="6" />
                 <line x1="3" y1="12" x2="21" y2="12" />
                 <line x1="3" y1="18" x2="21" y2="18" />
               </svg>
-              <span>Tablo</span>
+              <span>Table</span>
             </button>
-            <button type="button" class="view-btn" id="viewCardsBtn" data-view="cards" title="Kart Görünümü" aria-pressed="false">
+            <button type="button" class="view-btn" id="viewCardsBtn" data-view="cards" title="Card View" aria-pressed="false">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <rect x="3" y="3" width="7" height="7" rx="1" />
                 <rect x="14" y="3" width="7" height="7" rx="1" />
                 <rect x="3" y="14" width="7" height="7" rx="1" />
                 <rect x="14" y="14" width="7" height="7" rx="1" />
               </svg>
-              <span>Kart</span>
+              <span>Cards</span>
             </button>
           </div>
+
+          <button type="button" class="btn btn-secondary" id="openUpdatePanelBtn">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 20h9" />
+              <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+            </svg>
+            <span>Local Update (Diff)</span>
+          </button>
 
           <button type="button" class="btn btn-secondary" id="downloadJsonBtn" disabled>
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -192,7 +200,7 @@
               <polyline points="7 10 12 15 17 10" />
               <line x1="12" y1="15" x2="12" y2="3" />
             </svg>
-            <span>JSON İndir</span>
+            <span>Export JSON</span>
           </button>
         </div>
       </section>
@@ -206,9 +214,9 @@
     <footer class="app-footer">
       <div class="footer-left">
         <span class="footer-dot" aria-hidden="true"></span>
-        <span>Yerel HTTP Sunucusu · Kısayollar: <kbd>/</kbd> Ara · <kbd>R</kbd> Yenile · <kbd>Esc</kbd> Kapat</span>
+        <span>Local HTTP Server · Shortcuts: <kbd>/</kbd> Search · <kbd>R</kbd> Refresh · <kbd>Esc</kbd> Close</span>
       </div>
-      <div class="footer-right" id="lastSyncInfo">Son kontrol: —</div>
+      <div class="footer-right" id="lastSyncInfo">Last check: —</div>
     </footer>
   </div>
 
@@ -224,7 +232,7 @@
     <div class="drawer-header">
       <div class="drawer-header-top">
         <h2 class="drawer-title" id="drawerTitle"></h2>
-        <button type="button" class="drawer-close-btn" id="drawerCloseBtn" aria-label="Detay panelini kapat" title="Kapat (Esc)">
+        <button type="button" class="drawer-close-btn" id="drawerCloseBtn" aria-label="Close detail panel" title="Close (Esc)">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
             <line x1="18" y1="6" x2="6" y2="18" />
             <line x1="6" y1="6" x2="18" y2="18" />
@@ -242,12 +250,125 @@
           <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
           <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
         </svg>
-        <span>ID Kopyala</span>
+        <span>Copy ID</span>
       </button>
       <a class="btn btn-primary btn-sm" id="drawerWorkshopLink" href="#" target="_blank" rel="noopener noreferrer">
-        <span>Steam Atölye</span>
+        <span>Steam Workshop</span>
         <span aria-hidden="true">↗</span>
       </a>
+    </div>
+  </aside>
+
+  <!-- Stage 2 Slide-over Local Update & Diff Drawer -->
+  <div class="drawer-backdrop hidden" id="updateDrawerBackdrop" aria-hidden="true"></div>
+  <aside
+    class="detail-drawer update-drawer hidden"
+    id="updateDrawer"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="updateDrawerTitle"
+  >
+    <div class="drawer-header">
+      <div class="drawer-header-top">
+        <div class="update-header-title-group">
+          <h2 class="drawer-title" id="updateDrawerTitle">Local Update &amp; Diff</h2>
+          <span class="update-target-tag" id="updateTargetTag">Target: —</span>
+        </div>
+        <button type="button" class="drawer-close-btn" id="updateDrawerCloseBtn" aria-label="Close update panel" title="Close (Esc)">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="drawer-body update-drawer-body">
+      <!-- Inline Stage 2 Error -->
+      <div class="error-banner hidden" id="updateErrorBanner" role="alert">
+        <span class="error-dot" aria-hidden="true"></span>
+        <div class="error-banner-body">
+          <strong class="error-banner-title">Operation failed</strong>
+          <p class="error-banner-message" id="updateErrorMessage"></p>
+        </div>
+      </div>
+
+      <!-- Step 1: Extract def.scs -->
+      <section class="step-section">
+        <div class="step-header">
+          <div class="step-title-row">
+            <span class="step-num">01</span>
+            <h3 class="drawer-section-title">Backup &amp; Extract def.scs</h3>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="extractBtn">
+            <span class="btn-spinner btn-spinner-light" aria-hidden="true"></span>
+            <span class="btn-label">Extract def.scs</span>
+          </button>
+        </div>
+
+        <div class="step-inputs">
+          <div class="control-field">
+            <label for="gameDirInput">Game Directory</label>
+            <input type="text" id="gameDirInput" spellcheck="false" placeholder="C:\Program Files (x86)\Steam\steamapps\common\Euro Truck Simulator 2" />
+          </div>
+          <div class="control-field">
+            <label for="extractorDirInput">Extractor Directory</label>
+            <input type="text" id="extractorDirInput" spellcheck="false" placeholder="...\ETS2-ATS-XP-Mods\extractor" />
+          </div>
+        </div>
+
+        <div class="step-result hidden" id="extractResultBox"></div>
+      </section>
+
+      <!-- Step 2: Diff & Mod Selection -->
+      <section class="step-section">
+        <div class="step-header">
+          <div class="step-title-row">
+            <span class="step-num">02</span>
+            <h3 class="drawer-section-title">Review Differences (Diff)</h3>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="diffBtn">
+            <span class="btn-spinner btn-spinner-light" aria-hidden="true"></span>
+            <span class="btn-label">Compare Diff</span>
+          </button>
+        </div>
+
+        <div id="diffContainer">
+          <p class="drawer-muted-note">Click "Compare Diff" to inspect <code>economy_data.sii</code> and <code>description.txt</code> differences across your local mods.</p>
+        </div>
+      </section>
+
+      <!-- Step 3: Apply Result -->
+      <section class="step-section hidden" id="applyResultSection">
+        <div class="step-title-row">
+          <span class="step-num">03</span>
+          <h3 class="drawer-section-title" id="applyResultTitle">Apply Result</h3>
+        </div>
+        <div id="applyResultBox"></div>
+      </section>
+    </div>
+
+    <div class="drawer-footer update-drawer-footer">
+      <div class="update-footer-left">
+        <span class="result-counter" id="selectedModsCounter">0 mods selected</span>
+      </div>
+      <div class="update-footer-actions" id="updateFooterActions">
+        <button type="button" class="btn btn-secondary btn-sm" id="dryRunBtn" disabled>
+          <span class="btn-spinner btn-spinner-light" aria-hidden="true"></span>
+          <span class="btn-label">Preview (Dry Run)</span>
+        </button>
+        <button type="button" class="btn btn-primary btn-sm" id="applyUpdateBtn" disabled>
+          <span class="btn-label">Update Selected Mods</span>
+        </button>
+      </div>
+      <div class="update-confirm-bar hidden" id="updateConfirmBar">
+        <span class="update-confirm-text" id="updateConfirmText"></span>
+        <button type="button" class="btn btn-secondary btn-sm" id="cancelApplyBtn">Cancel</button>
+        <button type="button" class="btn btn-primary btn-sm" id="confirmApplyBtn">
+          <span class="btn-spinner" aria-hidden="true"></span>
+          <span class="btn-label">Confirm &amp; Write</span>
+        </button>
+      </div>
     </div>
   </aside>
 

@@ -417,10 +417,10 @@ mod tests {
 
     #[test]
     fn contains_token_handles_multibyte_unicode_without_panicking() {
-        // First occurrence fails right boundary ("özelx"), second succeeds ("/özel-mod")
-        assert!(contains_token("prefix özelx /özel-mod suffix", "özel"));
-        assert!(!contains_token("sadece özelx vardır", "özel"));
-        assert!(contains_token("türkçe/ets2-özel-mod", "ets2-özel-mod"));
+        // First occurrence fails right boundary ("caféx"), second succeeds ("/café-mod")
+        assert!(contains_token("prefix caféx /café-mod suffix", "café"));
+        assert!(!contains_token("only caféx here", "café"));
+        assert!(contains_token("mods/ets2-café-mod", "ets2-café-mod"));
     }
 
     #[test]
