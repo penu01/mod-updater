@@ -12,7 +12,7 @@ use crate::models::{
     ETS2_APP_ID, UploadApplyResult, UploadModPlan, UploadOutcome, UploadPreview, UploadStatus,
     WorkshopMod,
 };
-use crate::updater::update_description_text;
+use crate::updater::update_description_text_with_bus;
 
 pub const DEFAULT_SCS_UPLOADER_PATH: &str =
     r"C:\Program Files (x86)\Steam\steamapps\common\SCS Workshop Uploader\bin\win_x64\mod_tools.exe";
@@ -146,10 +146,39 @@ pub fn detect_steamcmd_path(explicit: Option<&Path>) -> Option<PathBuf> {
     None
 }
 
+/// Detects a per-mod preview image at `<local_repo>\ETS2\previews\<folder_name>.jpg` (or `.png`).
+pub fn detect_preview_image(local_repo: &Path, folder_name: &str) -> Option<PathBuf> {
+    if folder_name.is_empty()
+        || !folder_name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        return None;
+    }
+
+    let search_dirs = [
+        local_repo.join("ETS2").join("previews"),
+        local_repo.join("previews"),
+    ];
+    for dir in search_dirs {
+        for ext in ["jpg", "jpeg", "png"] {
+            let candidate = dir.join(format!("{folder_name}.{ext}"));
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
 /// Updates `- Compatible with ETS2 <old>` -> `- Compatible with ETS2 <target_version>`
 /// in a live Steam Workshop description while preserving all extra intro paragraphs, links, and line endings.
 /// Also repairs descriptions that accidentally contain literal `\n` sequences with zero real newlines.
-pub fn rebase_steam_description(live_description: &str, target_version: &str) -> String {
+pub fn rebase_steam_description_with_bus(
+    live_description: &str,
+    target_version: &str,
+    include_bus_line: bool,
+) -> String {
     let repaired;
     let source = if !live_description.contains('\n') && live_description.contains(r"\n") {
         repaired = live_description.replace(r"\n", "\n").replace(r"\t", "\t");
@@ -157,7 +186,7 @@ pub fn rebase_steam_description(live_description: &str, target_version: &str) ->
     } else {
         live_description
     };
-    update_description_text(source, target_version).0
+    update_description_text_with_bus(source, target_version, include_bus_line).0
 }
 
 fn escape_vdf_single_line(raw: &str) -> String {
@@ -189,18 +218,28 @@ fn escape_vdf_multiline(raw: &str) -> String {
 }
 
 /// Generates a valid Valve SteamCMD Workshop `.vdf` manifest for updating an existing ETS2 item.
-/// Omits `title`, `previewfile`, and `visibility` so Steam preserves the existing Workshop metadata.
+/// Omits `title` and `visibility` (and `previewfile` unless provided) so Steam preserves existing metadata.
 pub fn generate_workshop_vdf(
     published_file_id: &str,
     content_folder: &str,
     description: &str,
     changenote: &str,
+    preview_file: Option<&str>,
 ) -> String {
+    let preview_line = match preview_file {
+        Some(path) if !path.trim().is_empty() => format!(
+            "    \"previewfile\"     \"{}\"\n",
+            escape_vdf_single_line(path)
+        ),
+        _ => String::new(),
+    };
+
     format!(
-        "\"workshopitem\"\n{{\n    \"appid\"           \"{app_id}\"\n    \"publishedfileid\" \"{id}\"\n    \"contentfolder\"   \"{folder}\"\n    \"description\"     \"{desc}\"\n    \"changenote\"      \"{note}\"\n}}\n",
+        "\"workshopitem\"\n{{\n    \"appid\"           \"{app_id}\"\n    \"publishedfileid\" \"{id}\"\n    \"contentfolder\"   \"{folder}\"\n{preview_line}    \"description\"     \"{desc}\"\n    \"changenote\"      \"{note}\"\n}}\n",
         app_id = ETS2_APP_ID,
         id = escape_vdf_single_line(published_file_id),
         folder = escape_vdf_single_line(content_folder),
+        preview_line = preview_line,
         desc = escape_vdf_multiline(description),
         note = escape_vdf_single_line(changenote),
     )
@@ -229,6 +268,7 @@ pub fn prepare_upload_plan(
     selected_mods: Option<&[String]>,
     explicit_steamcmd: Option<&Path>,
     explicit_scs_uploader: Option<&Path>,
+    include_preview: bool,
 ) -> Result<UploadPreview> {
     validate_local_repo_path(local_repo)?;
 
@@ -266,14 +306,32 @@ pub fn prepare_upload_plan(
             }
         }
 
-        let updated_description = rebase_steam_description(&wmod.description, target_version);
+        let has_bus_economy = local
+            .path
+            .join("universal")
+            .join("def")
+            .join("bus_economy_data.sii")
+            .is_file();
+        let updated_description = rebase_steam_description_with_bus(
+            &wmod.description,
+            target_version,
+            has_bus_economy,
+        );
         let description_changed = updated_description != wmod.description;
         let content_folder_str = local.path.display().to_string();
+        let preview_file = detect_preview_image(local_repo, &local.folder_name)
+            .map(|p| p.display().to_string());
+        let vdf_preview = if include_preview {
+            preview_file.as_deref()
+        } else {
+            None
+        };
         let vdf_content = generate_workshop_vdf(
             &wmod.published_file_id,
             &content_folder_str,
             &updated_description,
             &note,
+            vdf_preview,
         );
 
         plans.push(UploadModPlan {
@@ -281,6 +339,7 @@ pub fn prepare_upload_plan(
             title: wmod.title.clone(),
             folder_name: local.folder_name.clone(),
             content_folder: local.path.clone(),
+            preview_file,
             current_workshop_version: wmod.supported_versions.first().cloned(),
             local_version: local.compatible_versions.first().cloned(),
             updated_description,
@@ -553,6 +612,7 @@ mod tests {
             r"C:\path\to\ETS2-ATS-XP-Mods\ETS2\ETS2-2X-MOD",
             "Intro line with \"quotes\"\r\n- Compatible with ETS2 1.62.4.2s",
             "Updated for ETS2 1.62.4.2s",
+            None,
         );
 
         assert!(vdf.contains("\"appid\"           \"227300\""));
@@ -568,12 +628,23 @@ mod tests {
         assert!(!vdf.contains("\"title\""));
         assert!(!vdf.contains("\"previewfile\""));
         assert!(!vdf.contains("\"visibility\""));
+
+        let vdf_with_preview = generate_workshop_vdf(
+            "2933707467",
+            r"C:\path\to\ETS2-ATS-XP-Mods\ETS2\ETS2-2X-MOD",
+            "Desc",
+            "Note",
+            Some(r"C:\path\to\ETS2-ATS-XP-Mods\ETS2\previews\ETS2-2X-MOD.jpg"),
+        );
+        assert!(vdf_with_preview.contains(
+            r#""previewfile"     "C:\\path\\to\\ETS2-ATS-XP-Mods\\ETS2\\previews\\ETS2-2X-MOD.jpg""#
+        ));
     }
 
     #[test]
     fn repairs_literal_backslash_n_in_live_steam_description() {
         let broken = r"Author: penu\n\nThis mod doubles XP.\n- Compatible with ETS2 1.61.1.0s";
-        let fixed = rebase_steam_description(broken, "1.62.4.2s");
+        let fixed = rebase_steam_description_with_bus(broken, "1.62.4.2s", false);
         assert!(!fixed.contains(r"\n"));
         assert_eq!(
             fixed,
@@ -584,7 +655,7 @@ mod tests {
     #[test]
     fn rebases_live_steam_description_preserving_extra_intro_paragraphs() {
         let live_desc = "Doubles your XP gain in Euro Truck Simulator 2!\r\n\r\nFeatures:\r\n- 2x delivery XP\r\n- Compatible with ETS2 1.61.1.0s\r\n\r\nGitHub: https://github.com/penu01/ETS2-ATS-XP-Mods/tree/main/ETS2/ETS2-2X-MOD";
-        let updated = rebase_steam_description(live_desc, "1.62.4.2s");
+        let updated = rebase_steam_description_with_bus(live_desc, "1.62.4.2s", false);
 
         assert!(updated.starts_with("Doubles your XP gain in Euro Truck Simulator 2!\r\n\r\nFeatures:"));
         assert!(updated.contains("- Compatible with ETS2 1.62.4.2s\r\n"));
@@ -599,6 +670,7 @@ mod tests {
             title: folder.to_string(),
             folder_name: folder.to_string(),
             content_folder: PathBuf::from(folder),
+            preview_file: None,
             current_workshop_version: None,
             local_version: None,
             updated_description: String::new(),

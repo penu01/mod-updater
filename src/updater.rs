@@ -28,6 +28,39 @@ fn description_version_regex() -> &'static Regex {
     })
 }
 
+fn faster_xp_line_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)^\s*-\s*\d+x\s+faster\s+xp\s+gain\b")
+            .expect("valid faster xp line regex")
+    })
+}
+
+fn folder_multiplier_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?i)(\d+)x").expect("valid folder multiplier regex"))
+}
+
+pub const BUS_DESCRIPTION_LINE: &str = "- Supports both Truck and Bus (Coaches) XP";
+pub const VANILLA_BUS_EXP_SATISFACTION: &str = "1.0";
+pub const VANILLA_BUS_EXP_SATISFACTION_FACTOR: &str = "0.01";
+
+/// Parses the numeric XP multiplier from a mod folder name (e.g. `ETS2-2X-MOD` -> `Some(2)`).
+pub fn parse_mod_multiplier(folder_name: &str) -> Option<u32> {
+    let caps = folder_multiplier_regex().captures(folder_name)?;
+    caps[1].parse::<u32>().ok().filter(|&n| n > 0)
+}
+
+/// Computes Bus/Coaches XP parameters for multiplier `N`:
+/// - `exp_satisfaction = N` (e.g. `2.0`, `1000.0`)
+/// - `exp_satisfaction_factor = (1.5 * N - 1.0) / 50.0` (e.g. `0.04`, `29.98`)
+pub fn compute_bus_xp_values(multiplier: u32) -> (String, String) {
+    let n = f64::from(multiplier);
+    let exp_satisfaction = format!("{n:.1}");
+    let exp_satisfaction_factor = format!("{:.2}", (1.5 * n - 1.0) / 50.0);
+    (exp_satisfaction, exp_satisfaction_factor)
+}
+
 pub fn is_xp_override_key(key: &str) -> bool {
     key == "free_roam_report_limit" || key.starts_with("exp_")
 }
@@ -240,6 +273,182 @@ pub fn rebase_economy_sii(vanilla_content: &str, mod_content: &str) -> String {
     }
 }
 
+/// Rebases or creates `bus_economy_data.sii` from the fresh vanilla file.
+/// Preserves existing `exp_satisfaction` and `exp_satisfaction_factor` if present in the mod,
+/// otherwise computes them from `multiplier` and inserts a clean commented block inside
+/// `bus_economy_data : bus_economy.data {`.
+pub fn rebase_bus_economy_sii(
+    vanilla_bus_content: &str,
+    existing_mod_bus_content: Option<&str>,
+    multiplier: Option<u32>,
+) -> Result<String> {
+    let existing_parsed = existing_mod_bus_content.map(parse_economy_sii);
+    let computed = multiplier.map(compute_bus_xp_values);
+
+    let sat_line = existing_parsed
+        .as_ref()
+        .and_then(|p| p.scalar_lines.get("exp_satisfaction").cloned())
+        .or_else(|| {
+            computed
+                .as_ref()
+                .map(|(sat, _)| format!("\texp_satisfaction: {sat}"))
+        })
+        .context("Cannot determine exp_satisfaction without existing mod bus_economy_data.sii or multiplier")?;
+
+    let factor_line = existing_parsed
+        .as_ref()
+        .and_then(|p| p.scalar_lines.get("exp_satisfaction_factor").cloned())
+        .or_else(|| {
+            computed
+                .as_ref()
+                .map(|(_, fac)| format!("\texp_satisfaction_factor: {fac}"))
+        })
+        .context("Cannot determine exp_satisfaction_factor without existing mod bus_economy_data.sii or multiplier")?;
+
+    let eol = existing_mod_bus_content
+        .map(detect_line_ending)
+        .unwrap_or_else(|| detect_line_ending(vanilla_bus_content));
+    let has_trailing_newline = vanilla_bus_content.ends_with('\n');
+
+    let mut replaced_sat = false;
+    let mut replaced_factor = false;
+    let mut out_lines: Vec<String> = Vec::new();
+
+    for raw_line in vanilla_bus_content.split('\n') {
+        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        if let Some(pl) = parse_sii_line(line) {
+            if !pl.is_array && pl.key == "exp_satisfaction" {
+                out_lines.push(sat_line.clone());
+                replaced_sat = true;
+                continue;
+            }
+            if !pl.is_array && pl.key == "exp_satisfaction_factor" {
+                out_lines.push(factor_line.clone());
+                replaced_factor = true;
+                continue;
+            }
+        }
+        out_lines.push(line.to_string());
+    }
+
+    // If vanilla bus_economy_data.sii omits exp_satisfaction / exp_satisfaction_factor (the default in 1.62),
+    // insert a clean commented block right inside `bus_economy_data : bus_economy.data {`.
+    if !replaced_sat || !replaced_factor {
+        let mut insert_idx: Option<usize> = None;
+        let mut saw_bus_header = false;
+        for (idx, line) in out_lines.iter().enumerate() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("bus_economy_data") {
+                saw_bus_header = true;
+                if trimmed.contains('{') {
+                    insert_idx = Some(idx + 1);
+                    break;
+                }
+            } else if saw_bus_header && trimmed.starts_with('{') {
+                insert_idx = Some(idx + 1);
+                break;
+            }
+        }
+
+        let pos = insert_idx.context("Could not find 'bus_economy_data' block in vanilla bus_economy_data.sii")?;
+        let mut block = Vec::new();
+        let header_comment = match multiplier {
+            Some(n) => format!("\t# Bus / Coaches XP multiplier ({n}X)"),
+            None => "\t# Bus / Coaches XP overrides".to_string(),
+        };
+        block.push(header_comment);
+        if !replaced_sat {
+            block.push(sat_line);
+        }
+        if !replaced_factor {
+            block.push(factor_line);
+        }
+        block.push(String::new());
+        out_lines.splice(pos..pos, block);
+    }
+
+    let joined = out_lines.join(eol);
+    if has_trailing_newline && !joined.ends_with(eol) {
+        Ok(format!("{joined}{eol}"))
+    } else {
+        Ok(joined)
+    }
+}
+
+/// Computes Bus Economy status, vanilla changes, and Bus XP overrides for a single mod.
+fn analyze_bus_economy(
+    vanilla_bus_content: Option<&str>,
+    existing_mod_bus_content: Option<&str>,
+    multiplier: Option<u32>,
+) -> (String, Vec<SiiChange>, Vec<XpOverride>) {
+    let Some(vanilla_bus) = vanilla_bus_content else {
+        return ("unavailable".to_string(), Vec::new(), Vec::new());
+    };
+
+    match existing_mod_bus_content {
+        None => {
+            let Some(mult) = multiplier else {
+                return ("unavailable".to_string(), Vec::new(), Vec::new());
+            };
+            let (sat, fac) = compute_bus_xp_values(mult);
+            let overrides = vec![
+                XpOverride {
+                    key: "exp_satisfaction".to_string(),
+                    vanilla_value: VANILLA_BUS_EXP_SATISFACTION.to_string(),
+                    mod_value: sat,
+                },
+                XpOverride {
+                    key: "exp_satisfaction_factor".to_string(),
+                    vanilla_value: VANILLA_BUS_EXP_SATISFACTION_FACTOR.to_string(),
+                    mod_value: fac,
+                },
+            ];
+            ("create".to_string(), Vec::new(), overrides)
+        }
+        Some(mod_bus) => {
+            let (vanilla_changes, _, _) = diff_economy_sii(vanilla_bus, mod_bus);
+            let mod_parsed = parse_economy_sii(mod_bus);
+            let computed = multiplier.map(compute_bus_xp_values);
+
+            let sat_val = mod_parsed
+                .scalars
+                .get("exp_satisfaction")
+                .cloned()
+                .or_else(|| computed.as_ref().map(|(s, _)| s.clone()));
+            let fac_val = mod_parsed
+                .scalars
+                .get("exp_satisfaction_factor")
+                .cloned()
+                .or_else(|| computed.as_ref().map(|(_, f)| f.clone()));
+
+            let mut overrides = Vec::new();
+            if let Some(v) = sat_val {
+                overrides.push(XpOverride {
+                    key: "exp_satisfaction".to_string(),
+                    vanilla_value: VANILLA_BUS_EXP_SATISFACTION.to_string(),
+                    mod_value: v,
+                });
+            }
+            if let Some(v) = fac_val {
+                overrides.push(XpOverride {
+                    key: "exp_satisfaction_factor".to_string(),
+                    vanilla_value: VANILLA_BUS_EXP_SATISFACTION_FACTOR.to_string(),
+                    mod_value: v,
+                });
+            }
+
+            let has_both_keys = mod_parsed.scalars.contains_key("exp_satisfaction")
+                && mod_parsed.scalars.contains_key("exp_satisfaction_factor");
+            let status = if vanilla_changes.is_empty() && has_both_keys {
+                "up_to_date".to_string()
+            } else {
+                "update".to_string()
+            };
+            (status, vanilla_changes, overrides)
+        }
+    }
+}
+
 /// Computes the diff between fresh vanilla `economy_data.sii` and an existing mod `economy_data.sii`.
 pub fn diff_economy_sii(
     vanilla_content: &str,
@@ -412,20 +621,28 @@ pub fn diff_economy_sii(
     (vanilla_changes, preserved_xp, new_vanilla_xp_keys)
 }
 
-/// Computes the updated `description.txt` content and optional `DescriptionChange`.
-pub fn update_description_text(
+/// Updates the ETS2 version line and, when `include_bus_line` is true and the text does not yet
+/// mention `Bus`, inserts `- Supports both Truck and Bus (Coaches) XP` right after `- <N>x faster XP gain`.
+pub fn update_description_text_with_bus(
     content: &str,
     target_version: &str,
+    include_bus_line: bool,
 ) -> (String, Option<DescriptionChange>) {
     let eol = detect_line_ending(content);
     let has_trailing_newline = content.ends_with('\n');
     let re = description_version_regex();
-    let mut change: Option<DescriptionChange> = None;
+    let faster_re = faster_xp_line_regex();
+
+    let needs_bus_line = include_bus_line && !content.to_lowercase().contains("bus");
+    let mut version_change: Option<DescriptionChange> = None;
+    let mut bus_inserted = false;
     let mut out_lines = Vec::new();
 
     for raw_line in content.split('\n') {
         let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
-        if change.is_none() {
+        let mut emitted = line.to_string();
+
+        if version_change.is_none() {
             if let Some(caps) = re.captures(line) {
                 let current_ver = &caps[2];
                 if current_ver != target_version {
@@ -434,17 +651,35 @@ pub fn update_description_text(
                             format!("{}{}", &c[1], target_version)
                         })
                         .into_owned();
-                    change = Some(DescriptionChange {
+                    version_change = Some(DescriptionChange {
                         old_line: line.to_string(),
                         new_line: new_line.clone(),
                     });
-                    out_lines.push(new_line);
-                    continue;
+                    emitted = new_line;
                 }
             }
         }
-        out_lines.push(line.to_string());
+
+        out_lines.push(emitted.clone());
+
+        if needs_bus_line && !bus_inserted && faster_re.is_match(line) {
+            out_lines.push(BUS_DESCRIPTION_LINE.to_string());
+            bus_inserted = true;
+        }
     }
+
+    let change = match (version_change, bus_inserted) {
+        (Some(vc), false) => Some(vc),
+        (Some(vc), true) => Some(DescriptionChange {
+            old_line: vc.old_line,
+            new_line: format!("{} | + {}", vc.new_line, BUS_DESCRIPTION_LINE),
+        }),
+        (None, true) => Some(DescriptionChange {
+            old_line: "(missing Bus XP note)".to_string(),
+            new_line: BUS_DESCRIPTION_LINE.to_string(),
+        }),
+        (None, false) => None,
+    };
 
     let joined = out_lines.join(eol);
     let final_text = if has_trailing_newline && !joined.ends_with(eol) {
@@ -526,6 +761,18 @@ pub fn preview_updates(
         )
     })?;
 
+    let vanilla_bus_path = vanilla_economy_path.with_file_name("bus_economy_data.sii");
+    let vanilla_bus_content = if vanilla_bus_path.is_file() {
+        Some(fs::read_to_string(&vanilla_bus_path).with_context(|| {
+            format!(
+                "Failed to read vanilla bus_economy_data.sii at {}",
+                vanilla_bus_path.display()
+            )
+        })?)
+    } else {
+        None
+    };
+
     let all_mods = scan_local_repo(local_repo)?;
     let target_mods = filter_selected_mods(all_mods, selected_mods);
 
@@ -543,17 +790,34 @@ pub fn preview_updates(
         let (vanilla_changes, preserved_xp_overrides, new_vanilla_xp_keys) =
             diff_economy_sii(&vanilla_content, &mod_economy_content);
 
+        let mod_bus_path = pkg_dir.join("def").join("bus_economy_data.sii");
+        let existing_mod_bus = if mod_bus_path.is_file() {
+            Some(fs::read_to_string(&mod_bus_path)
+                .with_context(|| format!("Failed to read {}", mod_bus_path.display()))?)
+        } else {
+            None
+        };
+        let multiplier = parse_mod_multiplier(&mod_info.folder_name);
+        let (bus_economy_status, bus_vanilla_changes, bus_xp_overrides) = analyze_bus_economy(
+            vanilla_bus_content.as_deref(),
+            existing_mod_bus.as_deref(),
+            multiplier,
+        );
+        let bus_active = bus_economy_status != "unavailable";
+
         let desc_path = pkg_dir.join("description.txt");
         let description_change = if desc_path.is_file() {
             let desc_content = fs::read_to_string(&desc_path)
                 .with_context(|| format!("Failed to read {}", desc_path.display()))?;
-            update_description_text(&desc_content, target_version).1
+            update_description_text_with_bus(&desc_content, target_version, bus_active).1
         } else {
             None
         };
 
         let needs_update = !vanilla_changes.is_empty()
             || !new_vanilla_xp_keys.is_empty()
+            || bus_economy_status == "create"
+            || bus_economy_status == "update"
             || description_change.is_some();
 
         previews.push(ModUpdatePreview {
@@ -564,6 +828,9 @@ pub fn preview_updates(
             preserved_xp_overrides,
             new_vanilla_xp_keys,
             description_change,
+            bus_economy_status,
+            bus_vanilla_changes,
+            bus_xp_overrides,
         });
     }
 
@@ -592,6 +859,18 @@ pub fn apply_updates(
         )
     })?;
 
+    let vanilla_bus_path = vanilla_economy_path.with_file_name("bus_economy_data.sii");
+    let vanilla_bus_content = if vanilla_bus_path.is_file() {
+        Some(fs::read_to_string(&vanilla_bus_path).with_context(|| {
+            format!(
+                "Failed to read vanilla bus_economy_data.sii at {}",
+                vanilla_bus_path.display()
+            )
+        })?)
+    } else {
+        None
+    };
+
     let all_mods = scan_local_repo(local_repo)?;
     let target_mods = filter_selected_mods(all_mods, selected_mods);
 
@@ -615,11 +894,39 @@ pub fn apply_updates(
         let economy_changed = rebased_economy != mod_economy_content
             && (!vanilla_changes.is_empty() || !new_vanilla_xp.is_empty());
 
+        let mod_bus_path = pkg_dir.join("def").join("bus_economy_data.sii");
+        let existing_mod_bus = if mod_bus_path.is_file() {
+            Some(fs::read_to_string(&mod_bus_path)
+                .with_context(|| format!("Failed to read {}", mod_bus_path.display()))?)
+        } else {
+            None
+        };
+        let multiplier = parse_mod_multiplier(&mod_info.folder_name);
+        let (bus_status, bus_vanilla_changes, _) = analyze_bus_economy(
+            vanilla_bus_content.as_deref(),
+            existing_mod_bus.as_deref(),
+            multiplier,
+        );
+        let bus_active = bus_status != "unavailable";
+        let (rebased_bus_opt, bus_economy_changed) =
+            if bus_status == "create" || bus_status == "update" {
+                let vanilla_bus = vanilla_bus_content
+                    .as_deref()
+                    .expect("vanilla bus content present");
+                let rebased_bus =
+                    rebase_bus_economy_sii(vanilla_bus, existing_mod_bus.as_deref(), multiplier)?;
+                let changed = existing_mod_bus.as_deref() != Some(rebased_bus.as_str());
+                (Some(rebased_bus), changed)
+            } else {
+                (None, false)
+            };
+
         let desc_path = pkg_dir.join("description.txt");
         let (new_desc_opt, desc_changed) = if desc_path.is_file() {
             let desc_content = fs::read_to_string(&desc_path)
                 .with_context(|| format!("Failed to read {}", desc_path.display()))?;
-            let (updated_desc, change) = update_description_text(&desc_content, target_version);
+            let (updated_desc, change) =
+                update_description_text_with_bus(&desc_content, target_version, bus_active);
             if change.is_some() {
                 (Some(updated_desc), true)
             } else {
@@ -629,11 +936,17 @@ pub fn apply_updates(
             (None, false)
         };
 
-        let will_update = economy_changed || desc_changed;
+        let will_update = economy_changed || bus_economy_changed || desc_changed;
         if will_update && !dry_run {
             if economy_changed {
                 fs::write(&mod_economy_path, &rebased_economy)
                     .with_context(|| format!("Failed to write {}", mod_economy_path.display()))?;
+            }
+            if bus_economy_changed {
+                if let Some(ref rebased_bus) = rebased_bus_opt {
+                    fs::write(&mod_bus_path, rebased_bus)
+                        .with_context(|| format!("Failed to write {}", mod_bus_path.display()))?;
+                }
             }
             if let Some(ref updated_desc) = new_desc_opt {
                 fs::write(&desc_path, updated_desc)
@@ -647,12 +960,17 @@ pub fn apply_updates(
         } else {
             updated_count += 1;
             let verb = if dry_run { "Would update" } else { "Updated" };
-            match (economy_changed, desc_changed) {
-                (true, true) => format!("{verb} economy_data.sii and description.txt"),
-                (true, false) => format!("{verb} economy_data.sii"),
-                (false, true) => format!("{verb} description.txt"),
-                (false, false) => unreachable!(),
+            let mut parts = Vec::new();
+            if economy_changed {
+                parts.push("economy_data.sii");
             }
+            if bus_economy_changed {
+                parts.push("bus_economy_data.sii");
+            }
+            if desc_changed {
+                parts.push("description.txt");
+            }
+            format!("{verb} {}", parts.join(", "))
         };
 
         outcomes.push(ModApplyOutcome {
@@ -660,8 +978,9 @@ pub fn apply_updates(
             mod_path: mod_info.path,
             updated: will_update,
             economy_updated: economy_changed,
+            bus_economy_updated: bus_economy_changed,
             description_updated: desc_changed,
-            vanilla_changes_count: vanilla_changes.len(),
+            vanilla_changes_count: vanilla_changes.len() + bus_vanilla_changes.len(),
             preserved_xp_count: preserved_xp.len(),
             message,
         });
@@ -705,9 +1024,10 @@ pub fn render_diff_cli(preview: &UpdatePreview) -> String {
         };
         out.push_str(&format!("=== {} [{}] ===\n", m.folder_name, status));
         out.push_str(&format!(
-            "  Vanilla changes ({}) | Preserved XP overrides ({})\n",
+            "  Vanilla changes ({}) | Preserved XP overrides ({}) | Bus economy: {}\n",
             m.vanilla_changes.len(),
-            m.preserved_xp_overrides.len()
+            m.preserved_xp_overrides.len(),
+            m.bus_economy_status
         ));
 
         for ch in &m.vanilla_changes {
@@ -805,14 +1125,14 @@ mod tests {
     #[test]
     fn updates_description_version_line_preserving_crlf() {
         let desc = "2X XP Mod\r\n- Compatible with ETS2 1.61.1.0s\r\nGitHub: https://example.com\r\n";
-        let (updated, change) = update_description_text(desc, "1.62.4.2s");
+        let (updated, change) = update_description_text_with_bus(desc, "1.62.4.2s", false);
         let ch = change.expect("should detect version change");
         assert_eq!(ch.old_line, "- Compatible with ETS2 1.61.1.0s");
         assert_eq!(ch.new_line, "- Compatible with ETS2 1.62.4.2s");
         assert!(updated.contains("- Compatible with ETS2 1.62.4.2s\r\n"));
 
         // Second run should be a no-op
-        let (_, change2) = update_description_text(&updated, "1.62.4.2s");
+        let (_, change2) = update_description_text_with_bus(&updated, "1.62.4.2s", false);
         assert!(change2.is_none());
     }
 
@@ -883,6 +1203,111 @@ mod tests {
         // 4. Re-running apply skips because already up to date
         let second =
             apply_updates(&vanilla_path, &base, "1.62.4.2s", None, false).expect("second apply");
+        assert_eq!(second.updated_count, 0);
+        assert_eq!(second.skipped_count, 1);
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    const VANILLA_BUS_SII: &str = "SiiNunit\n{\nbus_economy_data : bus_economy.data\n{\n\tstops_per_route_max: 10\n\tdepartures_per_city_min: 6\n}\n}\n";
+
+    #[test]
+    fn computes_exact_bus_xp_values_for_all_six_multipliers() {
+        let cases = [
+            (2, "2.0", "0.04"),
+            (4, "4.0", "0.10"),
+            (5, "5.0", "0.13"),
+            (10, "10.0", "0.28"),
+            (100, "100.0", "2.98"),
+            (1000, "1000.0", "29.98"),
+        ];
+        for (mult, expected_sat, expected_fac) in cases {
+            let (sat, fac) = compute_bus_xp_values(mult);
+            assert_eq!(sat, expected_sat, "multiplier {mult} exp_satisfaction");
+            assert_eq!(fac, expected_fac, "multiplier {mult} exp_satisfaction_factor");
+        }
+    }
+
+    #[test]
+    fn creates_and_rebases_bus_economy_sii_and_updates_description_with_bus_line() {
+        // 1. Create new bus_economy_data.sii for 10X
+        let created = rebase_bus_economy_sii(VANILLA_BUS_SII, None, Some(10)).expect("create bus");
+        assert!(created.contains("exp_satisfaction: 10.0"));
+        assert!(created.contains("exp_satisfaction_factor: 0.28"));
+        assert!(created.contains("stops_per_route_max: 10"));
+
+        // 2. Rebase existing mod bus_economy_data.sii onto updated vanilla preserving custom XP values
+        let updated_vanilla_bus = VANILLA_BUS_SII.replace("stops_per_route_max: 10", "stops_per_route_max: 12");
+        let rebased = rebase_bus_economy_sii(&updated_vanilla_bus, Some(&created), Some(10))
+            .expect("rebase bus");
+        assert!(rebased.contains("stops_per_route_max: 12"));
+        assert!(rebased.contains("exp_satisfaction: 10.0"));
+        assert!(rebased.contains("exp_satisfaction_factor: 0.28"));
+
+        // 3. Description bus line insertion (idempotent)
+        let desc = "Author: penu\n\n- 10x faster XP gain\n- Compatible with ETS2 1.62.4.2s\n";
+        let (d1, ch1) = update_description_text_with_bus(desc, "1.62.4.2s", true);
+        assert!(ch1.is_some());
+        assert!(d1.contains("- 10x faster XP gain\n- Supports both Truck and Bus (Coaches) XP\n"));
+        let (_, ch2) = update_description_text_with_bus(&d1, "1.62.4.2s", true);
+        assert!(ch2.is_none());
+    }
+
+    #[test]
+    fn apply_updates_creates_bus_economy_in_temp_dir_and_respects_dry_run() {
+        let base = std::env::temp_dir().join(format!("mod_updater_bus_{}", std::process::id()));
+        let ext_def = base.join("extractor").join("def");
+        let mod_root = base.join("ETS2").join("ETS2-5X-MOD");
+        let mod_uni = mod_root.join("universal");
+        let mod_def = mod_uni.join("def");
+        fs::create_dir_all(&ext_def).expect("create ext def");
+        fs::create_dir_all(&mod_def).expect("create mod def");
+
+        let vanilla_econ = ext_def.join("economy_data.sii");
+        fs::write(&vanilla_econ, VANILLA_SII).expect("write vanilla econ");
+        fs::write(ext_def.join("bus_economy_data.sii"), VANILLA_BUS_SII).expect("write vanilla bus");
+        fs::write(
+            mod_root.join("versions.sii"),
+            "package_version_info : .universal {\n\tpackage_name: \"universal\"\n}\n",
+        )
+        .expect("write versions.sii");
+        fs::write(
+            mod_uni.join("manifest.sii"),
+            "mod_package : .pkg {\n\tpackage_version: \"1.1\"\n\tdescription_file: \"description.txt\"\n}\n",
+        )
+        .expect("write manifest.sii");
+        fs::write(
+            mod_uni.join("description.txt"),
+            "Author: penu\n\n- 5x faster XP gain\n- Compatible with ETS2 1.62.4.2s\n",
+        )
+        .expect("write desc");
+        fs::write(mod_def.join("economy_data.sii"), VANILLA_SII).expect("write mod econ");
+
+        // Preview should detect bus_economy_status == "create"
+        let preview = preview_updates(&vanilla_econ, &base, "1.62.4.2s", None).expect("preview");
+        assert_eq!(preview.mods[0].bus_economy_status, "create");
+        assert_eq!(preview.mods[0].bus_xp_overrides.len(), 2);
+        assert_eq!(preview.mods[0].bus_xp_overrides[0].mod_value, "5.0");
+        assert_eq!(preview.mods[0].bus_xp_overrides[1].mod_value, "0.13");
+        assert!(preview.mods[0].needs_update);
+
+        // Dry run writes nothing
+        let dry = apply_updates(&vanilla_econ, &base, "1.62.4.2s", None, true).expect("dry");
+        assert!(dry.outcomes[0].bus_economy_updated);
+        assert!(!mod_def.join("bus_economy_data.sii").exists());
+
+        // Real apply writes bus_economy_data.sii and adds bus line to description.txt
+        let applied = apply_updates(&vanilla_econ, &base, "1.62.4.2s", None, false).expect("apply");
+        assert!(applied.outcomes[0].bus_economy_updated);
+        assert!(applied.outcomes[0].description_updated);
+        let bus_text = fs::read_to_string(mod_def.join("bus_economy_data.sii")).unwrap();
+        assert!(bus_text.contains("exp_satisfaction: 5.0"));
+        assert!(bus_text.contains("exp_satisfaction_factor: 0.13"));
+        let desc_text = fs::read_to_string(mod_uni.join("description.txt")).unwrap();
+        assert!(desc_text.contains(BUS_DESCRIPTION_LINE));
+
+        // Second run is a no-op
+        let second = apply_updates(&vanilla_econ, &base, "1.62.4.2s", None, false).expect("second");
         assert_eq!(second.updated_count, 0);
         assert_eq!(second.skipped_count, 1);
 

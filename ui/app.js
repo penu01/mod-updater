@@ -40,6 +40,8 @@
     exp_park_load_bonus: "Manual parking bonus during cargo loading (capped at 10X on 100X/1000X)",
     exp_damaged_cargo: "Fixed XP penalty per 1% cargo damage (divided by multiplier, 10X cap)",
     exp_damaged_cargo_factor: "Percentage XP penalty per 1% cargo damage (divided by multiplier)",
+    exp_satisfaction: "Base Bus/Coach XP per satisfaction point above 50% (vanilla: 1.0)",
+    exp_satisfaction_factor: "Distance scaling factor for Bus/Coach XP above 50% satisfaction (vanilla: 0.01)",
   };
 
   const state = {
@@ -150,6 +152,7 @@
     steamcmdPathInput: document.getElementById("steamcmdPathInput"),
     changenoteInput: document.getElementById("changenoteInput"),
     copyChangenoteBtn: document.getElementById("copyChangenoteBtn"),
+    uploadIncludePreview: document.getElementById("uploadIncludePreview"),
     uploadPreviewBtn: document.getElementById("uploadPreviewBtn"),
     uploadPlanContainer: document.getElementById("uploadPlanContainer"),
     uploadResultSection: document.getElementById("uploadResultSection"),
@@ -1600,12 +1603,24 @@
         const checked = state.selectedModFolders.has(mod.folder_name) ? "checked" : "";
         const vanillaChanges = Array.isArray(mod.vanilla_changes) ? mod.vanilla_changes : [];
         const xpOverrides = Array.isArray(mod.preserved_xp_overrides) ? mod.preserved_xp_overrides : [];
+        const busXpOverrides = Array.isArray(mod.bus_xp_overrides) ? mod.bus_xp_overrides : [];
+        const busVanillaChanges = Array.isArray(mod.bus_vanilla_changes) ? mod.bus_vanilla_changes : [];
+        const busStatus = mod.bus_economy_status || "unavailable";
         const newXpKeys = Array.isArray(mod.new_vanilla_xp_keys) ? mod.new_vanilla_xp_keys : [];
         const descChange = mod.description_change || null;
 
         const statusBadge = mod.needs_update
           ? `<span class="status-badge status-outdated">Outdated</span>`
           : `<span class="status-badge status-up_to_date">Up to Date</span>`;
+
+        let busBadgeHtml = "";
+        if (busStatus === "create") {
+          busBadgeHtml = `<span class="bus-badge-inline is-action">New Bus XP</span>`;
+        } else if (busStatus === "update") {
+          busBadgeHtml = `<span class="bus-badge-inline is-action">Bus Update</span>`;
+        } else if (busStatus === "up_to_date") {
+          busBadgeHtml = `<span class="bus-badge-inline is-ok">Bus Up to Date</span>`;
+        }
 
         const oldVer = descChange ? extractVersionFromDescLine(descChange.old_line) : null;
         const newVer = descChange ? extractVersionFromDescLine(descChange.new_line) : null;
@@ -1630,6 +1645,16 @@
           `
           : "";
 
+        const busVanillaHtml =
+          busVanillaChanges.length > 0
+            ? `
+              <div>
+                <h4 class="diff-subhead">Vanilla bus_economy_data.sii Changes (${busVanillaChanges.length})</h4>
+                ${renderVanillaChangesTableHtml(busVanillaChanges)}
+              </div>
+            `
+            : "";
+
         const descHtml = descChange
           ? `
             <div>
@@ -1651,7 +1676,7 @@
           xpOverrides.length > 0
             ? `
               <div>
-                <h4 class="diff-subhead">Preserved XP Values (${xpOverrides.length})</h4>
+                <h4 class="diff-subhead">Truck XP Values (${xpOverrides.length})</h4>
                 <table class="diff-table">
                   <thead>
                     <tr>
@@ -1680,9 +1705,43 @@
             `
             : "";
 
+        const busXpTableHtml =
+          busXpOverrides.length > 0
+            ? `
+              <div>
+                <h4 class="diff-subhead">Bus XP Values (${busXpOverrides.length})</h4>
+                <table class="diff-table">
+                  <thead>
+                    <tr>
+                      <th>Key</th>
+                      <th>Vanilla → Mod</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${busXpOverrides
+                      .map((xp) => {
+                        const desc = XP_KEY_DESCRIPTIONS[xp.key] || "";
+                        return `
+                        <tr>
+                          <td>
+                            <div class="xp-key-name">${escapeHtml(xp.key)}</div>
+                            ${desc ? `<div class="xp-key-desc">${escapeHtml(desc)}</div>` : ""}
+                          </td>
+                          <td><span class="diff-old-val">${escapeHtml(xp.vanilla_value)}</span> → <span class="diff-new-val">${escapeHtml(xp.mod_value)}</span></td>
+                        </tr>
+                      `;
+                      })
+                      .join("")}
+                  </tbody>
+                </table>
+              </div>
+            `
+            : "";
+
+        const busPart = busXpOverrides.length > 0 ? ` · Bus XP (${busXpOverrides.length})` : "";
         const summaryLabel = hasSharedVanilla
-          ? `Preserved XP Values (${xpOverrides.length})${descChange ? " · description.txt" : ""}`
-          : `Diff details (${vanillaChanges.length} vanilla · ${xpOverrides.length} XP)`;
+          ? `Truck XP (${xpOverrides.length})${busPart}${descChange ? " · description.txt" : ""}`
+          : `Diff details (${vanillaChanges.length} vanilla · ${xpOverrides.length} Truck XP${busPart})`;
 
         return `
           <div class="diff-mod-item">
@@ -1693,6 +1752,7 @@
               </label>
               <div class="diff-mod-stats">
                 ${rowStatsParts}
+                ${busBadgeHtml}
                 ${statusBadge}
               </div>
             </div>
@@ -1702,6 +1762,8 @@
                 ${newXpWarnHtml}
                 ${descHtml}
                 ${perModVanillaHtml}
+                ${busVanillaHtml}
+                ${busXpTableHtml}
                 ${xpTableHtml}
               </div>
             </details>
@@ -1812,14 +1874,19 @@
       return "No changes required";
     }
     const prefix = dryRun ? "Would update" : "Updated";
-    if (outcome.economy_updated && outcome.description_updated) {
-      return `${prefix} economy_data.sii and description.txt`;
+    const files = [];
+    if (outcome.economy_updated) files.push("economy_data.sii");
+    if (outcome.bus_economy_updated) files.push("bus_economy_data.sii");
+    if (outcome.description_updated) files.push("description.txt");
+
+    if (files.length === 1) {
+      return `${prefix} ${files[0]}`;
     }
-    if (outcome.economy_updated) {
-      return `${prefix} economy_data.sii`;
+    if (files.length === 2) {
+      return `${prefix} ${files[0]} and ${files[1]}`;
     }
-    if (outcome.description_updated) {
-      return `${prefix} description.txt`;
+    if (files.length === 3) {
+      return `${prefix} ${files[0]}, ${files[1]}, and ${files[2]}`;
     }
     return outcome.message || (dryRun ? "Update planned" : "Updated");
   }
@@ -1975,7 +2042,9 @@
     const labelEl = el.uploadPreviewBtn.querySelector(".btn-label");
     labelEl.textContent = "Preparing...";
 
-    const payload = {};
+    const payload = {
+      include_preview: Boolean(el.uploadIncludePreview && el.uploadIncludePreview.checked),
+    };
     const steamUser = el.steamUserInput.value.trim();
     const steamLogin = el.steamLoginInput.value.trim();
     const localRepo = el.localRepoInput.value.trim();
@@ -2031,6 +2100,7 @@
       return;
     }
 
+    const localRepoParam = preview.local_repo || el.localRepoInput.value.trim();
     const itemsHtml = mods
       .map((mod) => {
         const checked = state.selectedUploadFolders.has(mod.folder_name) ? "checked" : "";
@@ -2038,6 +2108,19 @@
           mod.current_workshop_version && mod.local_version
             ? `<span class="diff-ver-delta">${escapeHtml(mod.current_workshop_version)} → ${escapeHtml(mod.local_version)}</span>`
             : "";
+
+        let thumbHtml = "";
+        if (mod.preview_file) {
+          const imgParams = new URLSearchParams({ folder: mod.folder_name });
+          if (localRepoParam) imgParams.set("local_repo", localRepoParam);
+          const imgUrl = `/api/preview-image?${imgParams.toString()}`;
+          thumbHtml = `
+            <div class="upload-preview-thumb-wrap" title="${escapeHtml(mod.preview_file)}">
+              <img class="upload-preview-thumb" src="${escapeHtml(imgUrl)}" alt="${escapeHtml(mod.folder_name)} preview" loading="lazy" />
+            </div>
+          `;
+        }
+
         return `
           <div class="diff-mod-item">
             <div class="diff-mod-row">
@@ -2054,10 +2137,13 @@
               </div>
             </div>
 
-            <div class="upload-mod-actions">
-              <button type="button" class="action-btn" data-copy-upload-path="${escapeHtml(mod.folder_name)}" title="${escapeHtml(mod.content_folder)}">Copy Path</button>
-              <button type="button" class="action-btn" data-copy-upload-desc="${escapeHtml(mod.folder_name)}">Copy Description</button>
-              <button type="button" class="action-btn" data-copy-upload-vdf="${escapeHtml(mod.folder_name)}">Copy VDF</button>
+            <div class="upload-mod-content">
+              <div class="upload-mod-actions">
+                <button type="button" class="action-btn" data-copy-upload-path="${escapeHtml(mod.folder_name)}" title="${escapeHtml(mod.content_folder)}">Copy Path</button>
+                <button type="button" class="action-btn" data-copy-upload-desc="${escapeHtml(mod.folder_name)}">Copy Description</button>
+                <button type="button" class="action-btn" data-copy-upload-vdf="${escapeHtml(mod.folder_name)}">Copy VDF</button>
+              </div>
+              ${thumbHtml}
             </div>
 
             <details class="diff-details">
@@ -2169,6 +2255,7 @@
     const payload = {
       mods: Array.from(state.selectedUploadFolders),
       dry_run: false,
+      include_preview: Boolean(el.uploadIncludePreview && el.uploadIncludePreview.checked),
     };
     const steamUser = el.steamUserInput.value.trim();
     const steamLogin = el.steamLoginInput.value.trim();

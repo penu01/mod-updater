@@ -283,6 +283,7 @@ async fn main() -> Result<()> {
             cli.mods.as_deref(),
             cli.steamcmd_path.as_deref(),
             resolved_scs_uploader.as_deref(),
+            true,
         )?;
 
         if cli.dry_run {

@@ -61,11 +61,12 @@ When running with `--ui`, the local server exposes:
 - `GET /api/config` — Default `steam_user`, `local_repo`, `ids`, `game_dir`, `extractor_dir`, `scs_uploader_path`, and `steamcmd_path`
 - `GET /api/report?steam_user=<user>&local_repo=<path>&ids=<csv>` — Live `CliReport` JSON
 - `POST /api/extract` — Backup `def.scs` and run `scs_extractor.exe`
-- `POST /api/diff` — Preview vanilla `economy_data.sii` & `description.txt` diff per mod
-- `POST /api/update` — Rebase selected local mods (supports `dry_run: true`)
-- `POST /api/upload/preview` — Generate VDFs and rebased live Steam descriptions per mod
+- `POST /api/diff` — Preview vanilla `economy_data.sii`, `bus_economy_data.sii` & `description.txt` diff per mod
+- `POST /api/update` — Rebase selected local mods including Bus/Coaches XP (supports `dry_run: true`)
+- `POST /api/upload/preview` — Generate VDFs (with optional `previewfile`) and rebased live Steam descriptions per mod
 - `POST /api/upload/steamcmd` — Upload selected mods via SteamCMD (supports `dry_run: true`)
 - `POST /api/upload/launch-scs` — Launch SCS Workshop Uploader (`mod_tools.exe`)
+- `GET /api/preview-image?folder=<mod>&local_repo=<path>` — Serve per-mod Workshop preview thumbnail
 
 ## Testing
 

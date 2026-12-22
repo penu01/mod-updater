@@ -136,6 +136,9 @@ pub struct ModUpdatePreview {
     pub preserved_xp_overrides: Vec<XpOverride>,
     pub new_vanilla_xp_keys: Vec<String>,
     pub description_change: Option<DescriptionChange>,
+    pub bus_economy_status: String,
+    pub bus_vanilla_changes: Vec<SiiChange>,
+    pub bus_xp_overrides: Vec<XpOverride>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,6 +155,7 @@ pub struct ModApplyOutcome {
     pub mod_path: PathBuf,
     pub updated: bool,
     pub economy_updated: bool,
+    pub bus_economy_updated: bool,
     pub description_updated: bool,
     pub vanilla_changes_count: usize,
     pub preserved_xp_count: usize,
@@ -174,6 +178,7 @@ pub struct UploadModPlan {
     pub title: String,
     pub folder_name: String,
     pub content_folder: PathBuf,
+    pub preview_file: Option<String>,
     pub current_workshop_version: Option<String>,
     pub local_version: Option<String>,
     pub updated_description: String,

@@ -18,8 +18,8 @@ use crate::local_mods::validate_local_repo_path;
 use crate::models::LaunchScsResponse;
 use crate::updater::{apply_updates, preview_updates};
 use crate::uploader::{
-    detect_scs_uploader_path, launch_scs_uploader, prepare_upload_plan, run_steamcmd_uploads,
-    validate_executable_path, validate_steam_login,
+    detect_preview_image, detect_scs_uploader_path, launch_scs_uploader, prepare_upload_plan,
+    run_steamcmd_uploads, validate_executable_path, validate_steam_login,
 };
 use crate::{fetch_workshop_mods, generate_report, ReportRequest};
 
@@ -110,6 +110,7 @@ pub struct UploadPreviewRequest {
     pub mods: Option<Vec<String>>,
     pub steamcmd_path: Option<String>,
     pub scs_uploader_path: Option<String>,
+    pub include_preview: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -124,6 +125,13 @@ pub struct UploadSteamCmdRequest {
     pub steamcmd_path: Option<String>,
     #[serde(default)]
     pub dry_run: bool,
+    pub include_preview: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PreviewImageQuery {
+    pub folder: String,
+    pub local_repo: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -157,6 +165,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/upload/preview", post(api_upload_preview))
         .route("/api/upload/steamcmd", post(api_upload_steamcmd))
         .route("/api/upload/launch-scs", post(api_upload_launch_scs))
+        .route("/api/preview-image", get(api_preview_image))
         .with_state(state)
 }
 
@@ -481,6 +490,7 @@ async fn api_upload_preview(
     let effective_scs = explicit_scs.or_else(|| state.default_scs_uploader_path.clone());
     let changenote = payload.changenote;
     let mods = payload.mods;
+    let include_preview = payload.include_preview.unwrap_or(true);
 
     match tokio::task::spawn_blocking(move || {
         prepare_upload_plan(
@@ -492,6 +502,7 @@ async fn api_upload_preview(
             mods.as_deref(),
             effective_steamcmd.as_deref(),
             effective_scs.as_deref(),
+            include_preview,
         )
     })
     .await
@@ -571,6 +582,7 @@ async fn api_upload_steamcmd(
     let changenote = payload.changenote;
     let mods = payload.mods;
     let dry_run = payload.dry_run;
+    let include_preview = payload.include_preview.unwrap_or(true);
     let scs_path = state.default_scs_uploader_path.clone();
 
     match tokio::task::spawn_blocking(move || {
@@ -583,6 +595,7 @@ async fn api_upload_steamcmd(
             mods.as_deref(),
             effective_steamcmd.as_deref(),
             scs_path.as_deref(),
+            include_preview,
         )?;
         run_steamcmd_uploads(&preview, &steam_login, effective_steamcmd.as_deref(), dry_run)
     })
@@ -617,6 +630,59 @@ async fn api_upload_launch_scs(
         })
         .into_response(),
         Err(err) => internal_error(err),
+    }
+}
+
+async fn api_preview_image(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<PreviewImageQuery>,
+) -> Response {
+    let folder = query.folder.trim();
+    if folder.is_empty()
+        || !folder
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        return bad_request("Invalid folder name: only ASCII letters, digits, '_' and '-' allowed");
+    }
+
+    let Some(local_repo) =
+        non_empty_path(query.local_repo).or_else(|| state.default_local_repo.clone())
+    else {
+        return bad_request("local_repo must be provided");
+    };
+    if let Err(err) = validate_local_repo_path(&local_repo) {
+        return bad_request(format!("Invalid local_repo: {err:#}"));
+    }
+
+    let Some(img_path) = detect_preview_image(&local_repo, folder) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(ErrorResponse {
+                error: format!("Preview image not found for {folder}"),
+            }),
+        )
+            .into_response();
+    };
+
+    let content_type = match img_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("png") => "image/png",
+        _ => "image/jpeg",
+    };
+
+    let path_for_err = img_path.clone();
+    match tokio::task::spawn_blocking(move || std::fs::read(&img_path)).await {
+        Ok(Ok(bytes)) => ([(header::CONTENT_TYPE, content_type)], bytes).into_response(),
+        Ok(Err(err)) => internal_error(anyhow::anyhow!(
+            "Failed to read preview image {}: {err}",
+            path_for_err.display()
+        )),
+        Err(join_err) => internal_error(anyhow::anyhow!("Preview read task failed: {join_err}")),
     }
 }
 
@@ -868,6 +934,26 @@ mod tests {
             .await
             .expect("POST /api/upload/launch-scs UNC");
         assert_eq!(launch_resp.status(), StatusCode::BAD_REQUEST);
+
+        // /api/preview-image validation (traversal folder & UNC local_repo)
+        let bad_folder_resp = client
+            .get(format!("{base_url}/api/preview-image"))
+            .query(&[("folder", "../secret")])
+            .send()
+            .await
+            .expect("GET /api/preview-image bad folder");
+        assert_eq!(bad_folder_resp.status(), StatusCode::BAD_REQUEST);
+
+        let unc_img_resp = client
+            .get(format!("{base_url}/api/preview-image"))
+            .query(&[
+                ("folder", "ETS2-2X-MOD"),
+                ("local_repo", r"\\evil-host\share\mods"),
+            ])
+            .send()
+            .await
+            .expect("GET /api/preview-image UNC");
+        assert_eq!(unc_img_resp.status(), StatusCode::BAD_REQUEST);
 
         handle.abort();
     }
