@@ -1940,6 +1940,70 @@ tr:hover .action-btn,
   border: 1px solid var(--status-ok-border);
 }
 
+/* Sequential Upload Queue */
+.queue-header-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--bg-elevated);
+  border-left: 2px solid var(--accent-action);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  margin-bottom: 6px;
+}
+
+.queue-header-bar.is-complete {
+  border-left-color: var(--status-ok-dot);
+}
+
+.queue-header-bar.has-failures {
+  border-left-color: var(--status-danger-dot);
+}
+
+.queue-header-title {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.queue-progress-track {
+  width: 100%;
+  height: 2px;
+  background: var(--border-strong);
+  overflow: hidden;
+}
+
+.queue-progress-fill {
+  height: 100%;
+  background: var(--accent-action);
+  transition: width var(--transition-med);
+}
+
+.queue-header-bar.is-complete .queue-progress-fill {
+  background: var(--status-ok-dot);
+}
+
+.status-badge.status-uploading {
+  color: var(--status-outdated);
+  background: var(--status-outdated-bg);
+  border: 1px solid var(--status-outdated-border);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.status-badge.status-uploading::before {
+  display: none;
+}
+
+.status-badge.status-uploading .btn-spinner {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border-width: 1.8px;
+}
+
 @media (max-width: 640px) {
   .tool-status-strip,
   .upload-inputs-grid {

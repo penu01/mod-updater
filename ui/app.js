@@ -367,6 +367,13 @@
     el.steamLoginInput.addEventListener("input", () => {
       saveStorageValue(STEAM_LOGIN_STORAGE_KEY, el.steamLoginInput.value);
     });
+    if (el.uploadIncludePreview) {
+      el.uploadIncludePreview.addEventListener("change", () => {
+        if (state.uploadPreview && !state.uploadBusy) {
+          runUploadPreview();
+        }
+      });
+    }
     el.copyChangenoteBtn.addEventListener("click", () => {
       const note = el.changenoteInput.value.trim();
       if (note) copyText(note, "Copied changenote.");
@@ -2111,7 +2118,10 @@
 
         let thumbHtml = "";
         if (mod.preview_file) {
-          const imgParams = new URLSearchParams({ folder: mod.folder_name });
+          const imgParams = new URLSearchParams({
+            folder: mod.folder_name,
+            t: String(Date.now()),
+          });
           if (localRepoParam) imgParams.set("local_repo", localRepoParam);
           const imgUrl = `/api/preview-image?${imgParams.toString()}`;
           thumbHtml = `
@@ -2247,16 +2257,12 @@
   async function runSteamcmdUpload() {
     if (state.uploadBusy || state.selectedUploadFolders.size === 0) return;
     hideUploadError();
+    hideUploadConfirmation();
 
     const labelEl = el.confirmUploadBtn.querySelector(".btn-label");
     labelEl.textContent = "Uploading...";
     setStage3Busy(true, el.confirmUploadBtn);
 
-    const payload = {
-      mods: Array.from(state.selectedUploadFolders),
-      dry_run: false,
-      include_preview: Boolean(el.uploadIncludePreview && el.uploadIncludePreview.checked),
-    };
     const steamUser = el.steamUserInput.value.trim();
     const steamLogin = el.steamLoginInput.value.trim();
     const localRepo = el.localRepoInput.value.trim();
@@ -2265,89 +2271,216 @@
     if (steamcmdPath) saveStorageValue(STEAMCMD_PATH_STORAGE_KEY, steamcmdPath);
     if (steamLogin) saveStorageValue(STEAM_LOGIN_STORAGE_KEY, steamLogin);
 
-    if (steamUser) payload.steam_user = steamUser;
-    if (steamLogin) payload.steam_login = steamLogin;
-    if (localRepo) payload.local_repo = localRepo;
-    if (state.configIds.length > 0) payload.ids = state.configIds;
-    if (changenote) payload.changenote = changenote;
-    if (steamcmdPath) payload.steamcmd_path = steamcmdPath;
+    const basePayload = {
+      dry_run: false,
+      include_preview: Boolean(el.uploadIncludePreview && el.uploadIncludePreview.checked),
+    };
+    if (steamUser) basePayload.steam_user = steamUser;
+    if (steamLogin) basePayload.steam_login = steamLogin;
+    if (localRepo) basePayload.local_repo = localRepo;
+    if (state.configIds.length > 0) basePayload.ids = state.configIds;
+    if (changenote) basePayload.changenote = changenote;
+    if (steamcmdPath) basePayload.steamcmd_path = steamcmdPath;
     if (state.uploadPreview && state.uploadPreview.target_version) {
-      payload.target_version = state.uploadPreview.target_version;
+      basePayload.target_version = state.uploadPreview.target_version;
     }
 
-    try {
-      const result = await postJson("/api/upload/steamcmd", payload);
-      hideUploadConfirmation();
-      renderUploadResult(result);
+    const targetVersion =
+      (state.uploadPreview && state.uploadPreview.target_version) ||
+      (state.report && state.report.game_version && state.report.game_version.raw) ||
+      "—";
 
-      if (result.succeeded_count > 0) {
+    const sortedFolders = sortDiffModsNaturally(
+      Array.from(state.selectedUploadFolders).map((folder_name) => ({ folder_name }))
+    );
+
+    const queue = sortedFolders.map((entry, idx) => {
+      const mod = findUploadMod(entry.folder_name);
+      return {
+        folder_name: entry.folder_name,
+        published_file_id: mod ? mod.published_file_id : "",
+        queuePos: idx + 1,
+        status: "queued",
+        message: "Waiting in queue...",
+        output_excerpt: null,
+        elapsedSec: 0,
+      };
+    });
+
+    el.uploadResultSection.classList.remove("hidden");
+    renderUploadQueue(queue, targetVersion, -1, false);
+    el.uploadResultSection.scrollIntoView({ behavior: "smooth", block: "nearest" });
+
+    let succeeded = 0;
+    let failed = 0;
+    let authAborted = false;
+
+    try {
+      for (let i = 0; i < queue.length; i += 1) {
+        const item = queue[i];
+        item.status = "uploading";
+        item.message = "Running SteamCMD upload...";
+        item.elapsedSec = 0;
+        const startedAt = Date.now();
+        renderUploadQueue(queue, targetVersion, i, false);
+
+        const timerId = window.setInterval(() => {
+          item.elapsedSec = Math.floor((Date.now() - startedAt) / 1000);
+          renderUploadQueue(queue, targetVersion, i, false);
+        }, 1000);
+
+        try {
+          const result = await postJson("/api/upload/steamcmd", {
+            ...basePayload,
+            mods: [item.folder_name],
+          });
+          const outcome =
+            Array.isArray(result.outcomes) && result.outcomes.length > 0
+              ? result.outcomes[0]
+              : null;
+
+          if (outcome) {
+            item.published_file_id = outcome.published_file_id || item.published_file_id;
+            item.status = outcome.status || "failed";
+            item.message = outcome.message || "";
+            item.output_excerpt = outcome.output_excerpt || null;
+          } else {
+            item.status = "failed";
+            item.message = "No outcome returned for this mod.";
+          }
+
+          if (item.status === "success" || item.status === "dry_run") {
+            succeeded += 1;
+          } else if (item.status === "auth_required") {
+            failed += 1;
+            authAborted = true;
+            for (let j = i + 1; j < queue.length; j += 1) {
+              queue[j].status = "cancelled";
+              queue[j].message = "Cancelled (Auth Required)";
+            }
+          } else {
+            failed += 1;
+          }
+        } catch (err) {
+          item.status = "failed";
+          item.message = err instanceof Error ? err.message : String(err);
+          failed += 1;
+        } finally {
+          window.clearInterval(timerId);
+        }
+
+        renderUploadQueue(queue, targetVersion, i, false);
+        if (authAborted) break;
+      }
+
+      renderUploadQueue(queue, targetVersion, -1, true);
+
+      if (authAborted) {
+        showToast("SteamCMD authentication required. Remaining uploads cancelled.", "error");
+      } else if (succeeded > 0 && failed === 0) {
         showToast(
-          `Uploaded ${result.succeeded_count} ${result.succeeded_count === 1 ? "mod" : "mods"} to Steam Workshop.`,
+          `Uploaded ${succeeded} ${succeeded === 1 ? "mod" : "mods"} to Steam Workshop.`,
           "success"
         );
-        await fetchReport();
+      } else if (succeeded > 0) {
+        showToast(`Upload queue finished: ${succeeded} succeeded, ${failed} failed.`, "info");
       } else {
         showToast("No mods were uploaded. Review outcomes below.", "error");
       }
-    } catch (err) {
-      showUploadError(err instanceof Error ? err.message : String(err));
+
+      if (succeeded > 0) {
+        await fetchReport();
+      }
     } finally {
       labelEl.textContent = "Confirm & Upload";
       setStage3Busy(false, null);
     }
   }
 
-  function renderUploadResult(result) {
-    el.uploadResultTitle.textContent = result.dry_run
-      ? "SteamCMD Dry Run Result"
-      : "SteamCMD Upload Result";
+  function renderUploadQueue(queue, targetVersion, activeIndex, isFinished) {
+    const total = queue.length;
+    const succeededCount = queue.filter((q) => q.status === "success" || q.status === "dry_run").length;
+    const failedCount = queue.filter((q) => q.status === "failed" || q.status === "auth_required").length;
+    const queuedCount = queue.filter((q) => q.status === "queued").length;
+    const completedCount = queue.filter(
+      (q) => q.status !== "queued" && q.status !== "uploading"
+    ).length;
+    const progressPct = total > 0 ? Math.round((completedCount / total) * 100) : 0;
 
-    const outcomes = Array.isArray(result.outcomes)
-      ? sortDiffModsNaturally(result.outcomes)
-      : [];
+    el.uploadResultTitle.textContent = isFinished
+      ? "SteamCMD Upload Result"
+      : "SteamCMD Upload Queue (Sequential)";
 
-    const rowsHtml = outcomes
-      .map((o) => {
-        let badgeClass = "status-unknown";
-        let badgeLabel = "Dry Run";
-        if (o.status === "success") {
-          badgeClass = "status-up_to_date";
-          badgeLabel = "Success";
-        } else if (o.status === "auth_required") {
-          badgeClass = "status-outdated";
-          badgeLabel = "Auth Required";
-        } else if (o.status === "failed") {
-          badgeClass = "status-failed";
-          badgeLabel = "Failed";
+    let headerTitle = "";
+    if (!isFinished && activeIndex >= 0 && queue[activeIndex]) {
+      headerTitle = `Uploading ${activeIndex + 1} of ${total}: ${queue[activeIndex].folder_name}`;
+    } else if (isFinished) {
+      headerTitle = `Queue Complete — ${completedCount} of ${total} processed`;
+    } else {
+      headerTitle = `Starting sequential upload (${total} ${total === 1 ? "mod" : "mods"})...`;
+    }
+
+    const headerStateClass = isFinished
+      ? failedCount > 0
+        ? "has-failures"
+        : "is-complete"
+      : "";
+
+    const rowsHtml = queue
+      .map((item, idx) => {
+        let badgeHtml = `<span class="status-badge status-unknown">Queued (#${idx + 1})</span>`;
+        if (item.status === "uploading") {
+          badgeHtml = `
+            <span class="status-badge status-uploading">
+              <span class="btn-spinner btn-spinner-light" aria-hidden="true"></span>
+              <span>Uploading... (${item.elapsedSec}s)</span>
+            </span>
+          `;
+        } else if (item.status === "success") {
+          badgeHtml = `<span class="status-badge status-up_to_date">Success</span>`;
+        } else if (item.status === "dry_run") {
+          badgeHtml = `<span class="status-badge status-unknown">Dry Run</span>`;
+        } else if (item.status === "auth_required") {
+          badgeHtml = `<span class="status-badge status-outdated">Auth Required</span>`;
+        } else if (item.status === "failed") {
+          badgeHtml = `<span class="status-badge status-failed">Failed</span>`;
+        } else if (item.status === "cancelled") {
+          badgeHtml = `<span class="status-badge status-unknown">Cancelled (Auth Required)</span>`;
         }
-        const excerptHtml = o.output_excerpt
-          ? `<pre class="upload-code-block">${escapeHtml(o.output_excerpt)}</pre>`
+
+        const idLabel = item.published_file_id ? ` (${escapeHtml(item.published_file_id)})` : "";
+        const excerptHtml = item.output_excerpt
+          ? `<pre class="upload-code-block">${escapeHtml(item.output_excerpt)}</pre>`
           : "";
+
         return `
           <div class="outcome-row">
             <div>
-              <div class="outcome-name">${escapeHtml(o.folder_name)} (${escapeHtml(o.published_file_id)})</div>
-              <div class="outcome-msg">${escapeHtml(o.message || "")}</div>
+              <div class="outcome-name">${escapeHtml(item.folder_name)}${idLabel}</div>
+              <div class="outcome-msg">${escapeHtml(item.message || "")}</div>
               ${excerptHtml}
             </div>
-            <span class="status-badge ${badgeClass}">${badgeLabel}</span>
+            ${badgeHtml}
           </div>
         `;
       })
       .join("");
 
     el.uploadResultBox.innerHTML = `
-      <div class="step-result">
+      <div class="queue-header-bar ${headerStateClass}">
+        <div class="queue-header-title">${escapeHtml(headerTitle)}</div>
         <div class="step-result-meta">
-          <span>Target: ${escapeHtml(result.target_version || "—")}</span>
-          <span>Succeeded: ${escapeHtml(String(result.succeeded_count ?? 0))}</span>
-          <span>Failed: ${escapeHtml(String(result.failed_count ?? 0))}</span>
+          <span>Target: ${escapeHtml(targetVersion)}</span>
+          <span>Succeeded: ${succeededCount}</span>
+          <span>Failed: ${failedCount}</span>
+          <span>Queued: ${queuedCount}</span>
+        </div>
+        <div class="queue-progress-track" aria-hidden="true">
+          <div class="queue-progress-fill" style="width: ${progressPct}%;"></div>
         </div>
       </div>
       <div class="outcome-list">${rowsHtml}</div>
     `;
-    el.uploadResultSection.classList.remove("hidden");
-    el.uploadResultSection.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
 
   // =========================================================================
